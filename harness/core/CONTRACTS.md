@@ -89,3 +89,8 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   - Strike 2: Stop immediately, record `uncommitted_state` (`preserved` or `stashed`), and emit `EscalationPacket`. Never reset the counter by spawning a replacement worker.
 - External / Consent Blocker (`env_blocked`, `consent_required`): Does not consume a strike. Stop immediately and return `status: "blocked"` or `EscalationPacket` for HITL resolution.
 - Scope / Interface Violation (`scope_violation`, `interface_mismatch`): Halt immediately and escalate; do not auto-retry.
+
+## Mechanical Validation
+
+- Validate every emitted JSON envelope and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
+- Verify worker `write_scope` compliance before review or integration with `python3 harness/scripts/harness.py check-scope <task_request.json> --repo <dir>`.

@@ -122,7 +122,7 @@ def host_specs(home: Path) -> dict[str, dict[str, Any]]:
         "gemini": {
             "config_dir": home / ".gemini" / "config",
             "root_instruction": home / ".gemini" / "config" / "AGENTS.md",
-            "retired_files": [],
+            "retired_files": [home / ".gemini" / "AGENTS.md"],
             "response_file": home / ".gemini" / "config" / "RESPONSE.md",
             "roles_dir": home / ".gemini" / "config" / "roles",
             "skills_dir": home / ".gemini" / "config" / "skills",
@@ -761,7 +761,241 @@ def cmd_hook_sync(home: Path, emit_json: bool, ttl: int, worker: bool) -> int:
     return 0
 
 
-def cmd_doctor(home: Path, skip_repo_validate: bool = False) -> int:
+PACKET_MAX_BYTES = 4096
+BANNED_GEMINI_MODEL_SUBSTR = "gemini-3.8-flash"
+
+PACKET_SPECS: dict[str, dict[str, Any]] = {
+    "TaskRequest": {
+        "required": {
+            "schema_version": str,
+            "task_id": str,
+            "role": str,
+            "base_sha": str,
+            "consent_ref": str,
+            "objective": str,
+            "write_scope": list,
+            "verification_commands": list,
+        },
+        "enums": {"role": {"implementer", "reviewer", "scout"}},
+    },
+    "ReturnPacket": {
+        "required": {
+            "schema_version": str,
+            "task_id": str,
+            "role": str,
+            "model_used": str,
+            "status": str,
+            "target_revision": str,
+            "summary": str,
+            "changed_files": list,
+            "evidence": list,
+        },
+        "enums": {"status": {"complete", "incomplete", "blocked"}},
+    },
+    "ReviewVerdict": {
+        "required": {
+            "schema_version": str,
+            "task_id": str,
+            "target_revision": str,
+            "reviewer_model": str,
+            "verdict": str,
+            "critical_findings": list,
+            "non_blocking_notes": list,
+            "checks_run": list,
+        },
+        "enums": {"verdict": {"PASS", "FAIL", "INCONCLUSIVE", "BLOCKED"}},
+    },
+    "EscalationPacket": {
+        "required": {
+            "schema_version": str,
+            "task_id": str,
+            "failure_type": str,
+            "attempts_made": int,
+            "uncommitted_state": str,
+            "error_trace_excerpt": str,
+            "root_cause_hypothesis": str,
+            "decision_needed": str,
+        },
+        "enums": {
+            "failure_type": {
+                "logic_fail",
+                "scope_violation",
+                "interface_mismatch",
+                "consent_required",
+                "env_blocked",
+            },
+            "uncommitted_state": {"preserved", "stashed", "reverted"},
+        },
+    },
+}
+
+
+def _infer_packet_type(data: dict[str, Any]) -> str | None:
+    if "verdict" in data:
+        return "ReviewVerdict"
+    if "failure_type" in data:
+        return "EscalationPacket"
+    if "status" in data and "changed_files" in data:
+        return "ReturnPacket"
+    if "write_scope" in data and "objective" in data:
+        return "TaskRequest"
+    return None
+
+
+def validate_packet(packet_path: Path, packet_type: str | None = None) -> tuple[bool, list[str], dict[str, Any]]:
+    errors: list[str] = []
+    if not packet_path.is_file():
+        return False, [f"packet file not found: {packet_path}"], {}
+
+    raw_bytes = packet_path.read_bytes()
+    if len(raw_bytes) > PACKET_MAX_BYTES:
+        errors.append(f"packet exceeds {PACKET_MAX_BYTES} bytes ({len(raw_bytes)} bytes)")
+
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return False, errors + [f"invalid UTF-8 JSON: {exc}"], {}
+
+    if not isinstance(data, dict):
+        return False, errors + ["packet root must be a JSON object"], {}
+
+    resolved_type = packet_type or _infer_packet_type(data)
+    if not resolved_type or resolved_type not in PACKET_SPECS:
+        return False, errors + [f"unknown or uninferrable packet type: {resolved_type}"], data
+
+    if data.get("schema_version") != "1.0":
+        errors.append(f"schema_version must be '1.0', got {data.get('schema_version')!r}")
+
+    spec = PACKET_SPECS[resolved_type]
+    for field, expected_type in spec["required"].items():
+        if field not in data:
+            errors.append(f"[{resolved_type}] missing required field: {field}")
+            continue
+        val = data[field]
+        if expected_type is int and isinstance(val, bool):
+            errors.append(f"[{resolved_type}] {field} must be int, got bool")
+        elif not isinstance(val, expected_type):
+            errors.append(f"[{resolved_type}] {field} must be {expected_type.__name__}")
+        elif expected_type is str and not val.strip():
+            errors.append(f"[{resolved_type}] {field} must be non-empty")
+
+    for field, allowed in spec["enums"].items():
+        if field in data and isinstance(data[field], str) and data[field] not in allowed:
+            errors.append(f"[{resolved_type}] invalid {field}={data[field]!r}; allowed={sorted(allowed)}")
+
+    if resolved_type == "EscalationPacket" and isinstance(data.get("attempts_made"), int) and not isinstance(data.get("attempts_made"), bool):
+        if data["attempts_made"] < 1:
+            errors.append("[EscalationPacket] attempts_made must be >= 1")
+
+    if resolved_type == "ReturnPacket" and isinstance(data.get("artifacts"), list):
+        for idx, art in enumerate(data["artifacts"]):
+            if not isinstance(art, dict):
+                errors.append(f"[ReturnPacket] artifacts[{idx}] must be an object")
+                continue
+            art_path_str = art.get("path")
+            expected_sha = art.get("sha256")
+            if art_path_str and expected_sha:
+                art_path = Path(art_path_str)
+                if not art_path.is_absolute():
+                    art_path = (packet_path.parent / art_path).resolve()
+                if not art_path.is_file():
+                    errors.append(f"[ReturnPacket] artifacts[{idx}] file not found: {art_path_str}")
+                else:
+                    actual_sha = sha256_file(art_path)
+                    if actual_sha != expected_sha:
+                        errors.append(
+                            f"[ReturnPacket] artifacts[{idx}] sha256 mismatch for {art_path_str}: "
+                            f"expected {expected_sha}, got {actual_sha}"
+                        )
+
+    return len(errors) == 0, errors, data
+
+
+def _matches_write_scope(rel_path: str, write_scope: list[str]) -> bool:
+    norm = rel_path.lstrip("./")
+    for entry in write_scope:
+        scope = entry.strip().lstrip("./")
+        if not scope:
+            continue
+        if norm == scope or norm.startswith(scope.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def check_scope(
+    task_request_path: Path,
+    repo_dir: Path,
+    base_sha: str | None = None,
+    target_revision: str | None = None,
+) -> tuple[bool, list[str], dict[str, Any]]:
+    ok, pkt_errors, data = validate_packet(task_request_path, packet_type="TaskRequest")
+    if not ok:
+        return False, pkt_errors, {"changed_files": [], "violations": []}
+
+    effective_base = base_sha or data["base_sha"]
+    write_scope: list[str] = data["write_scope"]
+    diff_cmd = ["git", "-C", str(repo_dir), "diff", "--name-only", effective_base]
+    if target_revision:
+        diff_cmd.append(target_revision)
+
+    try:
+        diff_out = subprocess.check_output(diff_cmd, stderr=subprocess.PIPE, text=True, timeout=10)
+    except (subprocess.SubprocessError, OSError) as exc:
+        return False, [f"git diff failed: {exc}"], {"changed_files": [], "violations": []}
+
+    changed = [line.strip() for line in diff_out.splitlines() if line.strip()]
+    if not target_revision:
+        try:
+            untracked_out = subprocess.check_output(
+                ["git", "-C", str(repo_dir), "ls-files", "--others", "--exclude-standard"],
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=10,
+            )
+            for line in untracked_out.splitlines():
+                p = line.strip()
+                if p and p not in changed:
+                    changed.append(p)
+        except (subprocess.SubprocessError, OSError) as exc:
+            return False, [f"git ls-files failed: {exc}"], {"changed_files": changed, "violations": []}
+
+    violations = [p for p in changed if not _matches_write_scope(p, write_scope)]
+    errors = [f"out-of-scope file modified: {v}" for v in violations]
+    return len(violations) == 0, errors, {"changed_files": changed, "violations": violations}
+
+
+def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
+    sdir = state_dir_for(home)
+    sdir.mkdir(parents=True, exist_ok=True)
+    bfile = sdir / "benchmarks.jsonl"
+    payload = {
+        "ts": record.get("ts") or datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "role": record.get("role", "unknown"),
+        "model": record.get("model", "unknown"),
+        "host": record.get("host", "unknown"),
+        "task_type": record.get("task_type", "unknown"),
+        "hitl_turns": int(record.get("hitl_turns", 0)),
+        "schema_valid": bool(record.get("schema_valid", True)),
+        "scope_violations": int(record.get("scope_violations", 0)),
+        "defects_caught": int(record.get("defects_caught", 0)),
+        "verdict_agreed": bool(record.get("verdict_agreed", True)),
+        "latency_s": float(record.get("latency_s", 0.0)),
+    }
+    line = json.dumps(payload, ensure_ascii=False) + "\n"
+    lock_path = sdir / ".benchmarks.lock"
+    with open(lock_path, "w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            with open(bfile, "a", encoding="utf-8") as bf:
+                bf.write(line)
+                bf.flush()
+                os.fsync(bf.fileno())
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+    return bfile
+
+
+def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool = False) -> int:
     errors: list[str] = []
     specs = host_specs(home)
 
@@ -773,10 +1007,12 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False) -> int:
             text = root_file.read_text(encoding="utf-8")
             if GENERATED_HEADER.strip() not in text:
                 errors.append(f"[{name}] missing generated header in {root_file}")
-            if "# 응답 형식" not in text:
-                errors.append(f"[{name}] RESPONSE.md not inlined in {root_file}")
-            if "READ-ONLY" not in text:
-                errors.append(f"[{name}] GUARDRAIL.md READ-ONLY rule missing in {root_file}")
+            for marker in ("# Core Working Preferences", "# Guardrails", "# 응답 형식"):
+                cnt = text.count(marker)
+                if cnt == 0:
+                    errors.append(f"[{name}] required section '{marker}' missing in {root_file}")
+                elif cnt > 1:
+                    errors.append(f"[{name}] duplicate section '{marker}' ({cnt}x) in {root_file}")
 
         for retired in spec["retired_files"]:
             if retired.exists() or retired.is_symlink():
@@ -809,6 +1045,8 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False) -> int:
             errors.append(f"[{name}] invalid JSON in {hooks_file}: {exc}")
 
         skills_dir: Path = spec["skills_dir"]
+        if not (skills_dir / "anti-slop").exists():
+            errors.append(f"[{name}] missing required default skill 'anti-slop' in {skills_dir}")
         managed_set = set(load_json_file(state_dir_for(home) / "manifest.json").get("managed_symlinks", []))
         if skills_dir.is_dir():
             for child in skills_dir.iterdir():
@@ -819,6 +1057,13 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False) -> int:
                         errors.append(f"[{name}] broken managed symlink: {child} -> {target_str}")
                     else:
                         print(f"[warn] [{name}] external broken symlink (not managed): {child} -> {target_str}", file=sys.stderr)
+
+        if check_runtime and name == "gemini":
+            for cfg in (spec["config_dir"] / "settings.json", home / ".gemini" / "settings.json"):
+                if cfg.is_file():
+                    raw_cfg = cfg.read_text(encoding="utf-8", errors="ignore")
+                    if BANNED_GEMINI_MODEL_SUBSTR in raw_cfg.lower():
+                        errors.append(f"[gemini] banned model '{BANNED_GEMINI_MODEL_SUBSTR}' configured in {cfg}")
 
     broot = backup_root_for(home)
     if broot.is_dir():
@@ -869,6 +1114,28 @@ def main(argv: list[str] | None = None) -> int:
     p_doctor = sub.add_parser("doctor", help="Verify host configs, symlinks, hooks, and repo hygiene")
     add_home(p_doctor)
     p_doctor.add_argument("--skip-repo-validate", action="store_true")
+    p_doctor.add_argument("--check-runtime", action="store_true", help="Check host settings for banned model overrides")
+
+    p_validate = sub.add_parser("validate-packet", help="Validate a CONTRACTS.md JSON envelope and artifact hashes")
+    p_validate.add_argument("packet_file", help="Path to JSON envelope file")
+    p_validate.add_argument("--type", dest="packet_type", choices=sorted(PACKET_SPECS.keys()), default=None)
+    p_validate.add_argument("--log-benchmark", action="store_true", help="Append observation to benchmarks.jsonl")
+    add_home(p_validate)
+    p_validate.add_argument("--role", default=None)
+    p_validate.add_argument("--model", default=None)
+    p_validate.add_argument("--host", default="unknown")
+    p_validate.add_argument("--task-type", default="unknown")
+    p_validate.add_argument("--hitl-turns", type=int, default=0)
+    p_validate.add_argument("--scope-violations", type=int, default=0)
+    p_validate.add_argument("--defects-caught", type=int, default=0)
+    p_validate.add_argument("--verdict-agreed", action="store_true", default=True)
+    p_validate.add_argument("--latency-s", type=float, default=0.0)
+
+    p_scope = sub.add_parser("check-scope", help="Verify git diff against TaskRequest write_scope")
+    p_scope.add_argument("task_request_file", help="Path to TaskRequest JSON file")
+    p_scope.add_argument("--repo", default=".", help="Target git repository path")
+    p_scope.add_argument("--base-sha", default=None, help="Override base_sha from TaskRequest")
+    p_scope.add_argument("--target-revision", default=None, help="Optional frozen target revision")
 
     p_hook = sub.add_parser("hook-sync", help="Non-blocking SessionStart auto-sync hook")
     add_home(p_hook)
@@ -894,7 +1161,44 @@ def main(argv: list[str] | None = None) -> int:
         cmd_sync(home, skip_hooks=args.skip_hooks, quiet=args.quiet)
         return 0
     if args.command == "doctor":
-        return cmd_doctor(home, skip_repo_validate=args.skip_repo_validate)
+        return cmd_doctor(home, skip_repo_validate=args.skip_repo_validate, check_runtime=args.check_runtime)
+    if args.command == "validate-packet":
+        ok, errs, data = validate_packet(Path(args.packet_file), packet_type=args.packet_type)
+        if args.log_benchmark:
+            append_benchmark(
+                home,
+                {
+                    "role": args.role or data.get("role", "unknown"),
+                    "model": args.model or data.get("model_used") or data.get("reviewer_model", "unknown"),
+                    "host": args.host,
+                    "task_type": args.task_type,
+                    "hitl_turns": args.hitl_turns,
+                    "schema_valid": ok,
+                    "scope_violations": args.scope_violations,
+                    "defects_caught": args.defects_caught or len(data.get("critical_findings", [])),
+                    "verdict_agreed": args.verdict_agreed,
+                    "latency_s": args.latency_s,
+                },
+            )
+        if not ok:
+            for err in errs:
+                print(f"FAIL: {err}", file=sys.stderr)
+            return 1
+        print(f"PASS: valid packet ({args.packet_file})")
+        return 0
+    if args.command == "check-scope":
+        ok, errs, info = check_scope(
+            Path(args.task_request_file),
+            Path(args.repo).resolve(),
+            base_sha=args.base_sha,
+            target_revision=args.target_revision,
+        )
+        if not ok:
+            for err in errs:
+                print(f"FAIL: {err}", file=sys.stderr)
+            return 1
+        print(f"PASS: {len(info['changed_files'])} changed file(s) within write_scope")
+        return 0
     if args.command == "hook-sync":
         return cmd_hook_sync(home, emit_json=args.emit_json, ttl=args.ttl, worker=args.worker)
     if args.command == "install":

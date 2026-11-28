@@ -41,3 +41,5 @@ Record empirical multi-agent observations outside the repository at `~/.local/st
   "latency_s": 18.4
 }
 ```
+
+Use `python3 harness/scripts/harness.py validate-packet <file> --log-benchmark --home ~` to validate packets and append benchmark records automatically rather than relying on manual self-reporting.

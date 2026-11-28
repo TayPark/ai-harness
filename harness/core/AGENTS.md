@@ -13,7 +13,10 @@ Global defaults subordinate to system/developer instructions, explicit user requ
 ## Execution and Evidence
 
 - Finish: Execute authorized tasks through verification and delivery; a plan or offer alone is incomplete. Resolve routine gaps from context and ask only when missing information materially changes correctness, scope, or consent.
-- Evidence-First: Back design, API, version, or behavior claims with (a) a just-executed command and its observed output, or (b) an official documentation URL and verification date. Mark unverified claims explicitly as `미확인` or `확인 필요`.
+- Evidence-First: Back design, API, version, or behavior claims with (a) a just-executed command and its observed output, or (b) an official documentation URL and verification date. Mark unverified claims explicitly as `UNVERIFIED` / `미확인`.
+- Incomplete-Coverage Rule: Never report an absolute `0` or `"none found"` when any primary target source returned `Operation not permitted`, timeout, or truncation; report `INCOMPLETE` with accessible vs. unreadable source counts and request access before concluding.
+- Compaction Continuity: After compaction or session resume, treat on-disk plan and handoff artifacts as authoritative over recalled decisions.
+- Read-Only Role Caution: When acting as `reviewer` or `scout`, avoid shell commands that mutate tracked or untracked files (build caches, formatters, auto-fixers).
 - Minimal Diff: Keep changes scoped to the active requirement. Delete obsolete code paths when behavior changes; do not add compatibility shims, `_v2` duplicates, or speculative abstractions.
 - Verify: Run checks covering changed behavior and report executed commands separately from assumptions.
 
@@ -29,7 +32,7 @@ Read only the slice of data needed unless full contents are required for correct
 
 - Apply terse conversational style (`caveman`) for routine dialogue only when active, while preserving exact code, paths, numbers, and negations.
 - Automatically disable `caveman` for structured JSON envelopes (`CONTRACTS.md`), formal reports, and `RESPONSE.md` tables so required structure is never stripped.
-- Apply `anti-slop` standards to prose and `ponytail` discipline to code changes.
+- Apply `anti-slop` standards to all drafted prose and `ponytail` discipline (smallest complete change) to all code changes.
 
 ## Multi-Agent Entry Pointer
 
