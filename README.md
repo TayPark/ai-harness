@@ -1,8 +1,62 @@
 # TayPark AI Harness
 
-Reusable skills for Codex and Claude Code. Use them to edit prose, consult external models, coordinate agents, or take a software change from requirements through release. Each skill documents when to invoke it and how to run its workflow.
+A single-source-of-truth (SSOT) multi-agent harness and skill library for **Antigravity (Gemini)**, **Claude Code**, and **Codex**. It separates software delivery into specialized agent tiers with 4 explicit Human-in-the-Loop (HITL) decision gates, disjoint write scopes, and prompt-cache cohorts.
 
-[`skills/`](skills/) holds the source for every packaged skill. Repository-wide checks live in [`scripts/`](scripts/) and [`tests/`](tests/).
+![TayPark AI Harness Architecture](docs/assets/harness-overview.jpg)
+
+[`harness/`](harness/) holds the cross-host core rules, role contracts, host overrides, and sync/validation CLI ([`harness/scripts/harness.py`](harness/scripts/harness.py)). [`skills/`](skills/) holds every packaged skill (15 packaged locally + 3 pinned upstream = 18 synced skills). Repository-wide checks live in [`scripts/`](scripts/) and [`tests/`](tests/).
+
+## Architecture Overview
+
+Inspired by specialized multi-team agent hierarchies (such as TradingAgents's separation of Analysts, adversarial Researchers, Traders, Risk Managers, and Portfolio Managers), `ai-harness` places an overarching **Orchestrator Control Plane** (`PLAN -> DISPATCH -> VERIFY -> SYNTHESIZE`) across **5 delivery tiers** and enforces all **4 HITL Decision Gates** from [`ROUTING.md`](harness/core/ROUTING.md):
+
+1. **Discovery & Spec (`Cache Cohort: ro`)**: Read-only `Scout` workers and requirements/RCA skills inspect repository facts, surface root causes, and lock requirements without editing repository source files.
+2. **Deliberation & Spec Gates (`Cache Cohort: ro`)**: `Planner` (`sdd-01`) drafts a read-only plan while `Assessor` (`sdd-02`) validates specification and plan gates (`READY`) and `debate-models` stress-tests contested design choices. **HITL Gate 1 (Plan & Consent)** approves scope and `write_scope` boundaries before freezing `shared_prefix_ref` via `harness.py freeze-prefix`.
+3. **Bounded Execution (`Cache Cohort: rw`)**: Parallel `Implementer` workers (`implementer.md` / `sdd-03` Executor) edit strictly inside disjoint `write_scope` slices (`WriteScope_A ∩ WriteScope_B = ∅`) under a 2-Strike Circuit Breaker and freeze immutable `target_revision` hashes. **HITL Gate 2 (Execution Checkpoint)** verifies `git diff` against `write_scope` via `harness.py check-scope` and confirms targeted tests pass.
+4. **Independent Review & Risk (`Cache Cohort: verify (>=4 turns) or ro`)**: **HITL Gate 3 (Independent Review)** assigns a separate read-only `Reviewer` (`reviewer.md`) or `Verifier` (`sdd-04`) to inspect the frozen revision, followed by `Release Assessor` (`sdd-05`) checking SLO, security, rollback, and operations evidence.
+5. **Delivery & Post-Launch Ops**: **HITL Gate 4 (Mutation / Release Gate)** requires explicit human approval before merge, push, deployment, or external data mutation; post-deployment stabilization and handover run through `sdd-06`.
+
+Independent of the runtime `Orchestrator`, the **SSOT Foundation CLI** (`harness.py sync` / `doctor` / `SessionStart` hook) compiles `harness/core/` + `harness/overrides/<host>.md` in a parallel 1-to-3 fan-out to Antigravity, Claude Code, and Codex.
+
+## Agent Roles Comparison
+
+`ai-harness` keeps two composable layers decoupled: **Core Harness Runtime Roles** (`harness/roles/*.md`, communicating via `CONTRACTS.md` JSON envelopes in `.work/handoffs/`) and **SDLC & Specialist Skills** (`skills/`, storing formal workflow/gate records under `.sdd-local/runs/` or skill output directories).
+
+### Layer 1: Core Harness Runtime Roles (`harness/roles/*.md`)
+
+| Role | Contract | Write Access | Cache Cohort | Default Model Pool (`ROUTING.md`) | Output Envelope & Veto Gate |
+| --- | --- | --- | --- | --- | --- |
+| **Orchestrator** | [`orchestrator.md`](harness/roles/orchestrator.md) | Coordinates across Tiers I-IV (never edits active worker files) | Orchestrates cohorts | Gemini Neon / Claude Opus / Codex | Emits `TaskRequest`, freezes `shared_prefix_ref`, enforces HITL Gates 1-4 & `check-scope` |
+| **Scout** | [`scout.md`](harness/roles/scout.md) | Strictly Read-Only (`git status` invariant) | `ro` (`none` for 1-turn) | Gemini 4 Hydrogen / Claude Haiku | `ReturnPacket` (`role: "scout"`) with observed paths, line ranges, and surgical excerpts |
+| **Implementer** | [`implementer.md`](harness/roles/implementer.md) | Strictly inside `write_scope` | `rw` | Gemini 4 Hydrogen / Claude Haiku | Minimal-diff code, frozen `target_revision`, `ReturnPacket`, or `EscalationPacket` (2-Strike) |
+| **Reviewer** | [`reviewer.md`](harness/roles/reviewer.md) | Strictly Read-Only (`git status` invariant) | `verify` (`>=4` turns) or `ro` | Claude Opus / Gemini Neon / Codex | `ReviewVerdict` (`PASS` / `FAIL` / `INCONCLUSIVE` / `BLOCKED`); `FAIL` on P0/P1 only |
+
+### Layer 2: Composable SDLC & Specialist Skills (`skills/`)
+
+| Tier | Specialist Role | Skill(s) | Product Repo vs. Report Writes | Cache Cohort / Model Guidance | Primary Output & Gate |
+| --- | --- | --- | --- | --- | --- |
+| **I. Discovery & Spec** | **Requirements & RCA Analyst** | [`interview-for-requirements`](skills/interview-for-requirements/SKILL.md), [`root-cause-analysis`](skills/root-cause-analysis/SKILL.md) | Read-only on product repo (brief/RCA artifacts only) | `ro` (skill-defined model) | Frozen `COMPLETE_BRIEF` (5-label provenance) or evidence-bound 5 Whys chain |
+| **II. Deliberation** | **Planner** | [`sdd-01`](skills/spec-driven-development/01-plan/sdd-01-plan-repository-implementation/SKILL.md) | Read-only on product repo | `ro` (Opus / Neon recommended) | Repository-grounded plan with requirement-to-verification traceability |
+| **II. Deliberation** | **Spec & Plan Assessor** | [`sdd-02`](skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/SKILL.md) | Read-only on product repo (writes assessment reports under output dir) | `ro` (Opus / Neon recommended) | `SPECIFICATION_ASSESSMENT` & `PLAN_ASSESSMENT` (`READY` / `NEEDS_REVISION` / `BLOCKED`) |
+| **II. Deliberation** | **ACH Debate Peers** | [`debate-models`](skills/debate-models/SKILL.md) | Read-only | `none` / independent contexts (cross-family Web or CLI peers) | 2-node falsification verdict (`COMMITTED` / `CONTESTED` / `REJECTED`) |
+| **III. Execution** | **SDD Executor** | [`sdd-03`](skills/spec-driven-development/03-execution-and-verification/sdd-03-execute-implementation-plan/SKILL.md) | Inside approved scope (updates workflow record & checkpoints) | `rw` (maps to `Implementer`) | Verified phase execution, sandbox probes, checkpoints, and evidence traces |
+| **IV. Review & Risk** | **Independent Verifier** | [`sdd-04`](skills/spec-driven-development/04-independent-verification/sdd-04-verify-implementation-independently/SKILL.md) | Read-only on product repo (writes `verification-report.md` beside workflow record) | `verify` (`>=4` turns) or `ro` (separate subagent from Executor) | Acceptance-criteria verification verdict (`PASS` / `FAIL` / `UNVERIFIED`) |
+| **IV. Review & Risk** | **Release Assessor** | [`sdd-05`](skills/spec-driven-development/05-release-readiness/sdd-05-assess-release-readiness/SKILL.md), [`sdlc-stage-rubrics`](skills/sdlc-stage-rubrics/SKILL.md) | Read-only on product repo & remotes (writes `RELEASE_READINESS` JSON gate report) | `verify` or `ro` (skill-defined model) | Pre-publication gate blocking merge/push/publish until SLO, security, rollback, and operations pass |
+| **V. Delivery & Ops** | **Ops & Handover Lead** | [`sdd-06`](skills/spec-driven-development/06-operation-and-handover/sdd-06-operate-and-handover/SKILL.md) | Post-deployment artifacts (`operation-and-handover-record.md`); `O7` fixes via authorized follow-up | Skill-defined (post-deployment) | Observation-window sign-off (`O1`-`O7`), incident closure, and team/client handover |
+
+### How Roles Differ in Practice
+
+- Orchestrator vs. Implementer (`sdd-03` Executor): Orchestrator governs task decomposition, interface locking, `shared_prefix_ref` freezing, and mechanical scope checks across Tiers I-IV, but never edits worker-owned files concurrently. Implementers never expand scope; on a second logic failure or any interface mismatch, the 2-Strike Circuit Breaker halts execution and emits `EscalationPacket`.
+- Scout vs. Reviewer vs. Independent Verifier (`sdd-04`): Scout gathers surgical facts read-only before planning (`ro` cohort, fast/low-cost models). Core `Reviewer` audits a frozen `target_revision` read-only with a P0/P1/P2 rubric and emits `ReviewVerdict` (`verify` for `>=4` turns or `ro`), whereas `sdd-04` verifies full SDD workflow acceptance criteria and writes `verification-report.md` (`PASS` / `FAIL` / `UNVERIFIED`).
+- Planner (`sdd-01`) vs. Assessor (`sdd-02`) vs. ACH Debate (`debate-models`): Planner drafts implementation steps; Assessor gates both the specification and plan with SHA-256 hash binding; `debate-models` runs cross-family adversarial falsification when an architectural trade-off is contested.
+
+### Prompt-Cache Cohorts and Communication Protocol
+
+- 4-Layer Prompt Prefix ([`CONTRACTS.md`](harness/core/CONTRACTS.md)): Workers share KV cache prefixes by keeping `Layer 1 (Cohort Tool Schema) -> Layer 2 (Common System) -> Layer 3 (Append-Only shared_prefix_ref)` byte-identical and placing volatile role/task directives in `Layer 4` after the cache breakpoint.
+- 2-Pool / 3-Pool Isolation ([`ROUTING.md`](harness/core/ROUTING.md)): Read-only exploration (`ro`), mutating fan-out (`rw`), and optional multi-turn verification (`verify`, `>=4` turns) use separate tool cohorts so planning and review agents avoid write-tool attention distraction while maximizing same-model fan-out cache hits. Single-turn lookups use `cache_cohort: "none"`.
+- 2-Layer File-Backed Transport: Control packets stay `<=4 KB` in `.work/handoffs/<run_id>/`; logs or diffs `>2 KB` offload to `.work/handoffs/<run_id>/artifacts/` with SHA-256 verification and `<=10`-line excerpts.
+
+> Note: `Architecture Overview` above illustrates how the core harness roles and composable SDLC skills fit together. For the formal 10-step Track B SDD sequence, see [Recommended workflow](#recommended-workflow) below (where `sdd-03` is referred to as `Executor`).
 
 ## Included skills
 
