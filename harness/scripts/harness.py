@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -17,6 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import quoteattr
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARNESS_DIR = REPO_ROOT / "harness"
@@ -763,6 +765,131 @@ def cmd_hook_sync(home: Path, emit_json: bool, ttl: int, worker: bool) -> int:
 
 PACKET_MAX_BYTES = 4096
 BANNED_GEMINI_MODEL_SUBSTR = "gemini-3.8-flash"
+CACHE_COHORTS = {"ro", "rw", "verify", "none"}
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DEFAULT_FREEZE_MAX_BYTES = 524288
+VOLATILE_PATTERNS = (
+    re.compile(r"\b20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?\b"),
+    re.compile(r"\b(?:current_time|attempt_count|retry_count)\b"),
+)
+
+
+def _is_secret_path(path: Path) -> bool:
+    name = path.name
+    if name == ".env" or name.startswith(".env."):
+        return True
+    if name.endswith(".pem") or name.endswith(".key"):
+        return True
+    if name == "id_rsa" or name.startswith("id_rsa.") or name == "id_ed25519" or name.startswith("id_ed25519."):
+        return True
+    if ".ssh" in path.parts:
+        return True
+    return False
+
+
+def _resolve_contained_path(raw_path: str, allowed_roots: list[Path]) -> tuple[Path | None, str | None]:
+    p = Path(raw_path)
+    if ".." in p.parts:
+        return None, f"path traversal '..' not allowed: {raw_path}"
+    if _is_secret_path(p):
+        return None, f"secret path rejected: {raw_path}"
+
+    candidates = [p] if p.is_absolute() else [root / p for root in allowed_roots]
+    for cand in candidates:
+        if cand.is_symlink():
+            resolved = cand.resolve()
+            if not any(resolved.is_relative_to(r) for r in allowed_roots):
+                return None, f"symlink escapes allowed root: {raw_path}"
+            if _is_secret_path(resolved):
+                return None, f"secret path rejected: {raw_path}"
+            return resolved, None
+        resolved = cand.resolve()
+        if any(resolved.is_relative_to(r) for r in allowed_roots):
+            if _is_secret_path(resolved):
+                return None, f"secret path rejected: {raw_path}"
+            if resolved.exists():
+                return resolved, None
+
+    if not p.is_absolute() and allowed_roots:
+        resolved_first = (allowed_roots[0] / p).resolve()
+        if not any(resolved_first.is_relative_to(r) for r in allowed_roots):
+            return None, f"path escapes allowed root: {raw_path}"
+        return resolved_first, None
+    return None, f"path escapes allowed root: {raw_path}"
+
+
+def freeze_prefix(
+    inputs: list[str],
+    output: Path,
+    root: Path | None = None,
+    max_bytes: int = DEFAULT_FREEZE_MAX_BYTES,
+    sort_inputs: bool = False,
+) -> dict[str, Any]:
+    if not inputs:
+        raise ValueError("at least one --input path is required")
+    base_root = (root or Path.cwd()).resolve()
+
+    resolved_out = (output if output.is_absolute() else base_root / output).resolve()
+    if output.is_symlink() or not resolved_out.is_relative_to(base_root):
+        raise ValueError(f"output path escapes root {base_root}: {output}")
+    if _is_secret_path(resolved_out):
+        raise ValueError(f"refusing to write secret-named output: {output}")
+
+    resolved_items: list[tuple[str, Path]] = []
+    for raw in inputs:
+        raw_p = Path(raw)
+        if ".." in raw_p.parts:
+            raise ValueError(f"path traversal '..' not allowed: {raw}")
+        cand = raw_p if raw_p.is_absolute() else base_root / raw_p
+        if cand.is_symlink():
+            target = cand.resolve()
+            if not target.is_relative_to(base_root):
+                raise ValueError(f"input symlink escapes root {base_root}: {raw}")
+            cand_resolved = target
+        else:
+            cand_resolved = cand.resolve()
+        if not cand_resolved.is_relative_to(base_root):
+            raise ValueError(f"input path escapes root {base_root}: {raw}")
+        if _is_secret_path(raw_p) or _is_secret_path(cand_resolved):
+            raise ValueError(f"secret input path rejected: {raw}")
+        if not cand_resolved.is_file():
+            raise FileNotFoundError(f"input file not found: {raw}")
+        rel_posix = cand_resolved.relative_to(base_root).as_posix()
+        resolved_items.append((rel_posix, cand_resolved))
+
+    if sort_inputs:
+        resolved_items.sort(key=lambda item: item[0])
+
+    parts: list[str] = ["<documents>"]
+    warnings: list[str] = []
+    for rel_posix, fpath in resolved_items:
+        raw_bytes = fpath.read_bytes()
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"non-UTF-8/binary input rejected ({rel_posix}): {exc}") from exc
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        for pat in VOLATILE_PATTERNS:
+            if pat.search(normalized):
+                warnings.append(f"volatile pattern ({pat.pattern}) detected in {rel_posix}")
+        safe_body = normalized.replace("</document>", "&lt;/document&gt;")
+        parts.append(f"<document path={quoteattr(rel_posix)}>\n{safe_body}\n</document>")
+    parts.append("</documents>\n")
+
+    rendered = "\n".join(parts)
+    rendered_bytes = rendered.encode("utf-8")
+    if len(rendered_bytes) > max_bytes:
+        raise ValueError(f"frozen prefix ({len(rendered_bytes)} bytes) exceeds max_bytes ({max_bytes})")
+
+    atomic_write_text(resolved_out, rendered)
+    approx_tokens = max(1, len(rendered_bytes) // 4) if rendered_bytes else 0
+    return {
+        "path": resolved_out.relative_to(base_root).as_posix(),
+        "sha256": sha256_bytes(rendered_bytes),
+        "bytes": len(rendered_bytes),
+        "approx_tokens": approx_tokens,
+        "warnings": warnings,
+    }
 
 PACKET_SPECS: dict[str, dict[str, Any]] = {
     "TaskRequest": {
@@ -842,7 +969,15 @@ def _infer_packet_type(data: dict[str, Any]) -> str | None:
     return None
 
 
-def validate_packet(packet_path: Path, packet_type: str | None = None) -> tuple[bool, list[str], dict[str, Any]]:
+def _is_non_neg_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
+
+
+def validate_packet(
+    packet_path: Path,
+    packet_type: str | None = None,
+    base_dir: Path | None = None,
+) -> tuple[bool, list[str], dict[str, Any]]:
     errors: list[str] = []
     if not packet_path.is_file():
         return False, [f"packet file not found: {packet_path}"], {}
@@ -908,6 +1043,71 @@ def validate_packet(packet_path: Path, packet_type: str | None = None) -> tuple[
                             f"expected {expected_sha}, got {actual_sha}"
                         )
 
+    if resolved_type == "TaskRequest":
+        if "cache_cohort" in data and data["cache_cohort"] is not None:
+            if not isinstance(data["cache_cohort"], str) or data["cache_cohort"] not in CACHE_COHORTS:
+                errors.append(
+                    f"[TaskRequest] invalid cache_cohort={data['cache_cohort']!r}; allowed={sorted(CACHE_COHORTS)}"
+                )
+        if "cache_key" in data and data["cache_key"] is not None:
+            if not isinstance(data["cache_key"], str) or not data["cache_key"].strip():
+                errors.append("[TaskRequest] cache_key must be a non-empty string")
+        if "shared_prefix_ref" in data and data["shared_prefix_ref"] is not None:
+            ref = data["shared_prefix_ref"]
+            if not isinstance(ref, dict):
+                errors.append("[TaskRequest] shared_prefix_ref must be an object")
+            else:
+                ref_path_str = ref.get("path")
+                ref_sha = ref.get("sha256")
+                if not isinstance(ref_path_str, str) or not ref_path_str.strip():
+                    errors.append("[TaskRequest] shared_prefix_ref.path must be a non-empty string")
+                if not isinstance(ref_sha, str) or not SHA256_RE.match(ref_sha):
+                    errors.append("[TaskRequest] shared_prefix_ref.sha256 must be a 64-char lowercase hex string")
+                if isinstance(ref_path_str, str) and ref_path_str.strip() and isinstance(ref_sha, str) and SHA256_RE.match(ref_sha):
+                    allowed_roots = [base_dir.resolve()] if base_dir is not None else [
+                        packet_path.parent.resolve(),
+                        Path.cwd().resolve(),
+                    ]
+                    resolved_ref, path_err = _resolve_contained_path(ref_path_str, allowed_roots)
+                    if path_err:
+                        errors.append(f"[TaskRequest] shared_prefix_ref {path_err}")
+                    elif resolved_ref is None or not resolved_ref.is_file():
+                        errors.append(f"[TaskRequest] shared_prefix_ref file not found: {ref_path_str}")
+                    else:
+                        actual_sha = sha256_file(resolved_ref)
+                        if actual_sha != ref_sha:
+                            errors.append(
+                                f"[TaskRequest] shared_prefix_ref sha256 mismatch for {ref_path_str}: "
+                                f"expected {ref_sha}, got {actual_sha}"
+                            )
+
+    if resolved_type in ("ReturnPacket", "ReviewVerdict"):
+        if "cache_cohort" in data and data["cache_cohort"] is not None:
+            if not isinstance(data["cache_cohort"], str) or data["cache_cohort"] not in CACHE_COHORTS:
+                errors.append(
+                    f"[{resolved_type}] invalid cache_cohort={data['cache_cohort']!r}; allowed={sorted(CACHE_COHORTS)}"
+                )
+        if "cache_metrics" in data and data["cache_metrics"] is not None:
+            cm = data["cache_metrics"]
+            if not isinstance(cm, dict):
+                errors.append(f"[{resolved_type}] cache_metrics must be an object")
+            else:
+                in_tok = cm.get("input_tokens")
+                read_tok = cm.get("cached_read_tokens", 0)
+                write_tok = cm.get("cache_write_tokens", 0)
+                if not _is_non_neg_int(in_tok):
+                    errors.append(f"[{resolved_type}] cache_metrics.input_tokens must be a non-negative int")
+                if not _is_non_neg_int(read_tok):
+                    errors.append(f"[{resolved_type}] cache_metrics.cached_read_tokens must be a non-negative int")
+                if not _is_non_neg_int(write_tok):
+                    errors.append(f"[{resolved_type}] cache_metrics.cache_write_tokens must be a non-negative int")
+                if _is_non_neg_int(in_tok) and _is_non_neg_int(read_tok) and _is_non_neg_int(write_tok):
+                    if read_tok + write_tok > in_tok:
+                        errors.append(
+                            f"[{resolved_type}] cache_metrics cached_read_tokens ({read_tok}) + "
+                            f"cache_write_tokens ({write_tok}) exceeds input_tokens ({in_tok})"
+                        )
+
     return len(errors) == 0, errors, data
 
 
@@ -968,7 +1168,7 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
     sdir = state_dir_for(home)
     sdir.mkdir(parents=True, exist_ok=True)
     bfile = sdir / "benchmarks.jsonl"
-    payload = {
+    payload: dict[str, Any] = {
         "ts": record.get("ts") or datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "role": record.get("role", "unknown"),
         "model": record.get("model", "unknown"),
@@ -981,6 +1181,16 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
         "verdict_agreed": bool(record.get("verdict_agreed", True)),
         "latency_s": float(record.get("latency_s", 0.0)),
     }
+    if record.get("cache_cohort") is not None:
+        payload["cache_cohort"] = record["cache_cohort"]
+    if record.get("input_tokens") is not None:
+        in_tok = int(record["input_tokens"])
+        read_tok = int(record.get("cached_read_tokens") or 0)
+        write_tok = int(record.get("cache_write_tokens") or 0)
+        payload["input_tokens"] = in_tok
+        payload["cached_read_tokens"] = read_tok
+        payload["cache_write_tokens"] = write_tok
+        payload["cache_hit_rate"] = round(read_tok / in_tok, 4) if in_tok > 0 else None
     line = json.dumps(payload, ensure_ascii=False) + "\n"
     lock_path = sdir / ".benchmarks.lock"
     with open(lock_path, "w", encoding="utf-8") as lf:
@@ -1119,6 +1329,7 @@ def main(argv: list[str] | None = None) -> int:
     p_validate = sub.add_parser("validate-packet", help="Validate a CONTRACTS.md JSON envelope and artifact hashes")
     p_validate.add_argument("packet_file", help="Path to JSON envelope file")
     p_validate.add_argument("--type", dest="packet_type", choices=sorted(PACKET_SPECS.keys()), default=None)
+    p_validate.add_argument("--base-dir", default=None, help="Allowed base directory for shared_prefix_ref resolution")
     p_validate.add_argument("--log-benchmark", action="store_true", help="Append observation to benchmarks.jsonl")
     add_home(p_validate)
     p_validate.add_argument("--role", default=None)
@@ -1130,6 +1341,17 @@ def main(argv: list[str] | None = None) -> int:
     p_validate.add_argument("--defects-caught", type=int, default=0)
     p_validate.add_argument("--verdict-agreed", action="store_true", default=True)
     p_validate.add_argument("--latency-s", type=float, default=0.0)
+    p_validate.add_argument("--cache-cohort", choices=sorted(CACHE_COHORTS), default=None)
+    p_validate.add_argument("--input-tokens", type=int, default=None)
+    p_validate.add_argument("--cached-read-tokens", type=int, default=None)
+    p_validate.add_argument("--cache-write-tokens", type=int, default=None)
+
+    p_freeze = sub.add_parser("freeze-prefix", help="Freeze deterministic XML shared_prefix_ref snapshot")
+    p_freeze.add_argument("--output", required=True, help="Output XML file path")
+    p_freeze.add_argument("--input", dest="inputs", nargs="+", required=True, help="Input file paths")
+    p_freeze.add_argument("--root", default=None, help="Allowed containment root directory (default: cwd)")
+    p_freeze.add_argument("--max-bytes", type=int, default=DEFAULT_FREEZE_MAX_BYTES)
+    p_freeze.add_argument("--sort", action="store_true", help="Sort input paths lexicographically")
 
     p_scope = sub.add_parser("check-scope", help="Verify git diff against TaskRequest write_scope")
     p_scope.add_argument("task_request_file", help="Path to TaskRequest JSON file")
@@ -1149,7 +1371,7 @@ def main(argv: list[str] | None = None) -> int:
     p_hook.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
 
     args = parser.parse_args(argv)
-    home = Path(args.home).expanduser().resolve()
+    home = Path(args.home).expanduser().resolve() if hasattr(args, "home") else Path.home().resolve()
 
     if args.command == "backup":
         cmd_backup(home, quiet=args.quiet)
@@ -1162,9 +1384,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "doctor":
         return cmd_doctor(home, skip_repo_validate=args.skip_repo_validate, check_runtime=args.check_runtime)
+    if args.command == "freeze-prefix":
+        try:
+            res = freeze_prefix(
+                args.inputs,
+                Path(args.output),
+                root=Path(args.root) if args.root else None,
+                max_bytes=args.max_bytes,
+                sort_inputs=args.sort,
+            )
+        except (ValueError, FileNotFoundError, OSError) as exc:
+            print(f"FAIL: {exc}", file=sys.stderr)
+            return 1
+        for warn in res["warnings"]:
+            print(f"[warn] {warn}", file=sys.stderr)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
     if args.command == "validate-packet":
-        ok, errs, data = validate_packet(Path(args.packet_file), packet_type=args.packet_type)
+        base_dir = Path(args.base_dir) if args.base_dir else None
+        ok, errs, data = validate_packet(Path(args.packet_file), packet_type=args.packet_type, base_dir=base_dir)
         if args.log_benchmark:
+            cm = data.get("cache_metrics") if isinstance(data.get("cache_metrics"), dict) else {}
+            in_tok = args.input_tokens if args.input_tokens is not None else cm.get("input_tokens")
+            read_tok = args.cached_read_tokens if args.cached_read_tokens is not None else cm.get("cached_read_tokens")
+            write_tok = args.cache_write_tokens if args.cache_write_tokens is not None else cm.get("cache_write_tokens")
             append_benchmark(
                 home,
                 {
@@ -1178,6 +1421,10 @@ def main(argv: list[str] | None = None) -> int:
                     "defects_caught": args.defects_caught or len(data.get("critical_findings", [])),
                     "verdict_agreed": args.verdict_agreed,
                     "latency_s": args.latency_s,
+                    "cache_cohort": args.cache_cohort or data.get("cache_cohort"),
+                    "input_tokens": in_tok,
+                    "cached_read_tokens": read_tok,
+                    "cache_write_tokens": write_tok,
                 },
             )
         if not ok:

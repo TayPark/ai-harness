@@ -23,3 +23,4 @@ Use this fixed rubric to eliminate cross-model verdict drift:
 - Inspect `git diff --name-only <base_sha> <target_revision>` against `write_scope` and verify cited command evidence.
 - Return a single valid `ReviewVerdict` JSON (`CONTRACTS.md`) in a fenced `json:ReviewVerdict` block.
 - Never issue `FAIL` for P2-only style nitpicks.
+- Default to `cache_cohort: "verify"` (`>=4` turns) or `"ro"` (short pass), bind review to frozen `target_revision` and `shared_prefix_ref`, and omit `cache_metrics` unless observed.

@@ -28,7 +28,10 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "inputs": [],
   "constraints": [],
   "required_reading": [],
-  "verification_commands": []
+  "verification_commands": [],
+  "cache_cohort": "ro | rw | verify | none",
+  "cache_key": "<run_id>-<cohort>",
+  "shared_prefix_ref": {"path": ".work/handoffs/<run_id>/prefix.<cohort>.xml", "sha256": "<64-hex>"}
 }
 ```
 
@@ -48,7 +51,9 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "artifacts": [],
   "assumptions": [],
   "limitations": [],
-  "open_questions": []
+  "open_questions": [],
+  "cache_cohort": "ro | rw | verify | none",
+  "cache_metrics": {"input_tokens": 0, "cached_read_tokens": 0, "cache_write_tokens": 0}
 }
 ```
 
@@ -63,7 +68,9 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "verdict": "PASS | FAIL | INCONCLUSIVE | BLOCKED",
   "critical_findings": [],
   "non_blocking_notes": [],
-  "checks_run": []
+  "checks_run": [],
+  "cache_cohort": "ro | rw | verify | none",
+  "cache_metrics": {"input_tokens": 0, "cached_read_tokens": 0, "cache_write_tokens": 0}
 }
 ```
 
@@ -90,7 +97,30 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
 - External / Consent Blocker (`env_blocked`, `consent_required`): Does not consume a strike. Stop immediately and return `status: "blocked"` or `EscalationPacket` for HITL resolution.
 - Scope / Interface Violation (`scope_violation`, `interface_mismatch`): Halt immediately and escalate; do not auto-retry.
 
+## Prompt Cache Prefix Contract
+
+Multi-agent runs share KV prefixes only when tokens match byte-for-byte from token index `0`. Assemble worker prompts in 4 ordered layers:
+
+1. **Layer 1 (Cohort Tool Schema)**: Fixed, deterministically sorted tool definitions per `cache_cohort`.
+2. **Layer 2 (Common Immutable System)**: Shared rules and output schemas without timestamps, retry counters, or agent IDs.
+3. **Layer 3 (Append-Only `shared_prefix_ref`)**: Frozen `<documents>` snapshot of repository maps and approved specifications. Append approved artifacts only; re-freeze as a new version rather than mutating in place.
+4. **Layer 4 (Late-Bound Role and Task, after Cache Breakpoint)**: `<role_instructions>` block, stage objective, and volatile diffs or logs.
+
+- **Single-Turn Exclusion**: Set `cache_cohort: "none"` for single-turn calls so cache-write premiums do not exceed uncached cost.
+- **Telemetry Integrity**: Omit `cache_metrics` unless populated from observed host or API usage. Never estimate or fabricate token counts. Normalize `cache_metrics.input_tokens` to **total prompt input tokens (`uncached + cached_read + cache_write`)**. On Anthropic Messages API, sum `usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens`.
+
+### Direct API / Custom Runner Mapping
+
+Reference only when a custom runner invokes provider APIs directly (CLI hosts manage these fields internally):
+
+| Provider | Prefix Breakpoint / Affinity | Observed Telemetry Normalization |
+| --- | --- | --- |
+| **Anthropic** | `cache_control: {"type": "ephemeral"}` at Layer 3 end | `input_tokens = uncached + cache_read_input_tokens + cache_creation_input_tokens` |
+| **OpenAI** | Deterministic `prompt_cache_key` (`<run_id>-<cohort>`) | `input_tokens = usage.prompt_tokens`, `cached_read_tokens = cached_tokens` |
+| **Gemini** | Explicit `cachedContent` per cohort or implicit prefix | `input_tokens = prompt_token_count`, `cached_read_tokens = cached_content_token_count` |
+
 ## Mechanical Validation
 
+- Freeze deterministic Layer 3 snapshots with `python3 harness/scripts/harness.py freeze-prefix --output <path> --input <f1> [<f2> ...]`.
 - Validate every emitted JSON envelope and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
 - Verify worker `write_scope` compliance before review or integration with `python3 harness/scripts/harness.py check-scope <task_request.json> --repo <dir>`.

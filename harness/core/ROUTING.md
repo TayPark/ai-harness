@@ -22,6 +22,14 @@ Treat model-to-role assignments as provisional defaults and adjust them using me
 
 - **Model Floor**: Never downgrade subagents to Gemini 3.8 Flash.
 
+## Cache-Cohort Partitioning and Routing Policy
+
+- Default 2-Pool Split: Group read-only exploration/planning (`ro`: Planner, Architect, Scout) separately from mutating execution (`rw`: Implementers) to prevent tool bloat and attention dilution.
+- Optional 3-Pool Split: Isolate `verify` (`>=4` multi-turn Verifier or Reviewer needing test-run isolation without file-write tools) into a third cohort. Keep short `<4`-turn reviews in `ro`.
+- Same-Model Boundary: KV caches never share across distinct model IDs. Prefix sharing inside `ro` or `rw` applies to **same-model fan-out waves** (for example, parallel `scout` workers on Hydrogen/Haiku, or multi-turn Planner and Assessor on Opus/Neon).
+- Single-Turn Exclusion: Assign `cache_cohort: "none"` for 1-turn single-shot calls (avoids `1.25x` cache-write overhead when reuse is zero). Skip `freeze-prefix` for small or single-worker tasks under `1,024` tokens.
+- TTL-Aware Scheduling: Freeze `shared_prefix_ref` *after* HITL Plan Gate approval and dispatch same-cohort fan-out waves together within provider TTL.
+
 ## Local Benchmark Log Schema
 
 Record empirical multi-agent observations outside the repository at `~/.local/state/ai-harness/benchmarks.jsonl` (one JSON object per line):
@@ -38,7 +46,12 @@ Record empirical multi-agent observations outside the repository at `~/.local/st
   "scope_violations": 0,
   "defects_caught": 2,
   "verdict_agreed": true,
-  "latency_s": 18.4
+  "latency_s": 18.4,
+  "cache_cohort": "ro | rw | verify | none",
+  "input_tokens": 45000,
+  "cached_read_tokens": 40500,
+  "cache_write_tokens": 4500,
+  "cache_hit_rate": 0.9
 }
 ```
 

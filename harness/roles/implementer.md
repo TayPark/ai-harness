@@ -10,6 +10,7 @@ Model-agnostic bounded execution contract. Applies to Gemini 4 Hydrogen, Claude 
 4. Run all `verification_commands`. Offload logs exceeding `2 KB` to `.work/handoffs/<run_id>/artifacts/` and cite path + `sha256` + `<=10`-line excerpt.
 5. **Freeze Candidate Revision**: Before returning, create a WIP commit or record the exact `git write-tree` hash in `target_revision` so downstream review binds to an immutable snapshot.
 6. Return a single valid `ReturnPacket` JSON (`CONTRACTS.md`) in a fenced `json:ReturnPacket` block.
+7. Default to `cache_cohort: "rw"` and keep intra-agent turns append-only; omit `cache_metrics` unless populated from observed host or API telemetry.
 
 ## Failure Handling
 
