@@ -44,7 +44,8 @@ When adding, renaming, or removing a packaged skill or its files, update all aff
 
 1. [README.md](README.md): Included skills table, installation loop, migration table (if renamed), and selection boundaries.
 2. [scripts/validate_public_package.py](scripts/validate_public_package.py): `SKILLS` tuple.
-3. [skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/MANIFEST.txt](skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/MANIFEST.txt): file list whenever files inside `sdd-02-assess-implementation-spec` change.
+3. [AGENTS.md](AGENTS.md): Repository Map skill list and verification quick reference.
+4. [skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/MANIFEST.txt](skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/MANIFEST.txt): file list whenever files inside `sdd-02-assess-implementation-spec` change.
 
 ## Verification Gates
 
@@ -54,6 +55,8 @@ Run these checks from the repository root before completing any change (use `.ve
 python scripts/validate_public_package.py
 python3 skills/anti-slop/scripts/check_slop.py --strict --file CONTRIBUTING.md
 python3 skills/anti-slop/scripts/check_slop.py --strict --file AGENTS.md
+python3 scripts/check_test_gaming.py --base origin/main
+python3 scripts/eval_trajectory.py --fixture tests/fixtures/harness_golden_trajectories.json
 python -m pytest -q tests
 python -m pytest -q skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/tests
 python -m pytest -q skills/spec-driven-development/05-release-readiness/sdd-05-assess-release-readiness/tests

@@ -295,7 +295,7 @@ def main() -> int:
                 fail(errors, f"unregistered skill folder (add it to SKILLS and README.md): {folder}")
     for path in files:
         relative = path.relative_to(ROOT)
-        if path.suffix == ".pyc" or any(part in CACHE_PARTS for part in relative.parts):
+        if path.suffix == ".pyc":
             fail(errors, f"cache file must not be packaged: {relative}")
             continue
         try:

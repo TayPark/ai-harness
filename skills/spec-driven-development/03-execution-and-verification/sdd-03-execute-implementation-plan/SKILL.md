@@ -1,6 +1,6 @@
 ---
 name: sdd-03-execute-implementation-plan
-description: Execute or resume an approved multi-phase software implementation with phase gates, repository checks, checkpoints, and evidence-based handoffs.
+description: Execute or resume an approved multi-phase software implementation with phase gates, repository checks, checkpoints, and evidence-based handoffs. Use when an approved plan is ready to execute or resume.
 ---
 
 # Implementation Plan Executor

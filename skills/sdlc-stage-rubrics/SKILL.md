@@ -1,6 +1,6 @@
 ---
 name: sdlc-stage-rubrics
-description: Evaluate and gate software engineering deliverables across the 4 SDLC stages (Requirement, Implementation, Verification, Operation) using risk-tiered 0-4 rubrics, non-compensatory hard-fail gates, and version-bound evidence contracts.
+description: Evaluate and gate software engineering deliverables across the 4 SDLC stages (Requirement, Implementation, Verification, Operation) using risk-tiered 0-4 rubrics, non-compensatory hard-fail gates, and version-bound evidence contracts. Use when scoring or gating a deliverable at any SDLC stage.
 ---
 
 # SDLC Stage Rubrics

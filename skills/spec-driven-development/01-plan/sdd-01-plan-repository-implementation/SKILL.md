@@ -1,6 +1,6 @@
 ---
 name: sdd-01-plan-repository-implementation
-description: Inspect a software repository and write an evidence-based implementation plan when the user asks for planning. Keep planning read-only and expose unresolved decisions.
+description: Inspect a software repository and write an evidence-based implementation plan when the user asks for planning. Keep planning read-only and expose unresolved decisions. Use when the user asks for a repository implementation plan.
 ---
 
 # Repository Implementation Planner

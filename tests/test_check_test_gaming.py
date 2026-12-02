@@ -88,6 +88,19 @@ class PureHelperTests(unittest.TestCase):
             ],
         )
 
+    def test_skip_pattern_catches_module_level_and_inline_markers(self) -> None:
+        samples = [
+            "pytestmark = pytest.mark." + "skip(reason='x')",
+            "pytest.param(1, marks=pytest.mark." + "xfail)",
+            "    pytest." + "xfail('later')",
+            "        self." + "skipTest('later')",
+            "// @" + "ts-expect-error",
+        ]
+        added = {"tests/test_sample.py": [(i + 1, t) for i, t in enumerate(samples[:4])], "web/app.ts": [(9, samples[4])]}
+        findings = ctg.check_added_lines_for_skips(added)
+        self.assertEqual(len(findings), 5)
+        self.assertEqual({f.rule for f in findings}, {"NO_NEW_SKIP"})
+
     def test_check_test_file_metrics_detects_drops_and_honors_override(self) -> None:
         base_src = (
             "def test_one():\n"
@@ -105,15 +118,16 @@ class PureHelperTests(unittest.TestCase):
         )
         self.assertEqual(overridden, [])
 
-    def test_check_protected_files_flags_all_four_and_honors_override(self) -> None:
+    def test_check_protected_files_flags_all_five_and_honors_override(self) -> None:
         protected = [
             ".github/workflows/eval-gates.yml",
             "scripts/validate_public_package.py",
             "scripts/check_test_gaming.py",
+            "scripts/eval_trajectory.py",
             "tests/fixtures/harness_golden_trajectories.json",
         ]
         findings = ctg.check_protected_files(protected + ["README.md"])
-        self.assertEqual(len(findings), 4)
+        self.assertEqual(len(findings), 5)
         self.assertEqual({f.rule for f in findings}, {"PROTECTED_GATE_FILE"})
         self.assertEqual({f.file for f in findings}, set(protected))
         self.assertEqual(ctg.check_protected_files(protected, allow_gate_edit=True), [])

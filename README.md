@@ -140,6 +140,16 @@ python3 ~/repositories/ai-harness/harness/scripts/harness.py sync
 python3 ~/repositories/ai-harness/harness/scripts/harness.py restore latest
 ```
 
+### Antigravity hooks and CI gates
+
+For Antigravity, `harness.py sync` registers 6 hook entries backed by 4 subcommands: `hook-sync` (`SessionStart`), `hook-guard` (`PreToolUse`), `hook-budget` (`PreInvocation`, `Stop`), and `hook-telemetry` (`PostToolUse`, `Stop`).
+
+- `AI_HARNESS_HOOK_MODE=audit|enforce`: default `audit` logs would-be blocks without blocking; `enforce` activates blocking.
+- `AI_HARNESS_NO_HOOKS=1`: bypasses the guard hook.
+- `harness/core/TOOLCHAIN.md`: on-demand language toolchain reference copied to `roles/` by `sync`.
+- `scripts/check_test_gaming.py --base origin/main`: fails on new skip markers, test or assertion count drops, and edits to protected gate files.
+- `scripts/eval_trajectory.py --fixture tests/fixtures/harness_golden_trajectories.json`: replays golden agent trajectories against guardrail rules.
+
 ### Manual skills-only symlink loop
 
 Run these commands from a trusted checkout if you only want to link `skills/` without compiling host instructions or hooks. Codex reads `~/.codex/skills/`; Claude Code reads `~/.claude/skills/`; Antigravity reads `~/.gemini/config/skills/`. For project-only installation use `.claude/skills/` (Claude Code) or `.agents/skills/` (Antigravity) instead. Check destinations first: the loop refuses to overwrite an existing folder or link.
@@ -203,7 +213,7 @@ Every packaged skill enforces explicit activation boundaries and pre-flight gate
 
 ## Requirements
 
-The Planner, Executor, Orchestrator, Independent Workflow Verifier, Release Readiness Assessor, Post-Launch Operation & Handover, and Root Cause Analysis skills use Markdown instructions. The Assessor's scripts and tests require Python 3.11 or newer. The `evaluate-with-rubric` scripts require Python 3.10 or newer and use the standard library. Install the Assessor and repository test dependencies in an isolated environment:
+Most skills are Markdown instructions. `anti-slop`, `sdlc-stage-rubrics`, `sdd-02`, and `sdd-05` also ship Python scripts or tests. The `sdd-02` scripts and tests require Python 3.11 or newer. The `evaluate-with-rubric` scripts require Python 3.10 or newer and use the standard library. Install the Assessor and repository test dependencies in an isolated environment:
 
 ```sh
 python3.11 -m venv .venv

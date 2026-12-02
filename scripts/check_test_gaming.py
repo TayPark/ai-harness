@@ -18,6 +18,7 @@ PROTECTED_GATE_FILES: frozenset[str] = frozenset(
         ".github/workflows/eval-gates.yml",
         "scripts/validate_public_package.py",
         "scripts/check_test_gaming.py",
+        "scripts/eval_trajectory.py",
         "tests/fixtures/harness_golden_trajectories.json",
     }
 )
@@ -40,8 +41,10 @@ SKIP_SCAN_EXTENSIONS: frozenset[str] = frozenset(
 # Regex avoids matching its own source line when this script is scanned.
 SKIP_PATTERN: re.Pattern[str] = re.compile(
     r"(?:"
-    r"@pytest\.mark\.skip(?:if)?\b"
-    r"|@pytest\.mark\.xfail\b"
+    r"pytest\.mark\.(?:skip(?:if)?|xfail)\b"
+    r"|pytest\.xfail\s*\("
+    r"|\.skipTest\s*\("
+    r"|@ts\-expect\-error\b"
     r"|@unittest\.skip(?:If|Unless)?\b"
     r"|pytest\.skip\s*\("
     r"|@ts\-ignore\b"
@@ -253,7 +256,7 @@ def check_repo(
     if err_finding is not None or merge_base is None:
         return [err_finding] if err_finding is not None else []
 
-    status_res = _run_git(repo, ["diff", "--name-status", "--no-renames", merge_base])
+    status_res = _run_git(repo, ["-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", merge_base])
     if status_res.returncode != 0:
         err = (status_res.stderr or status_res.stdout).strip() or "git diff --name-status failed"
         return [Finding(rule="GIT_ERROR", file=".", line=1, detail=err)]
@@ -274,7 +277,7 @@ def check_repo(
         )
     )
 
-    diff_res = _run_git(repo, ["diff", "--unified=0", "--no-renames", merge_base])
+    diff_res = _run_git(repo, ["-c", "core.quotePath=false", "diff", "--unified=0", "--no-renames", merge_base])
     if diff_res.returncode != 0:
         err = (diff_res.stderr or diff_res.stdout).strip() or "git diff --unified=0 failed"
         findings.append(Finding(rule="GIT_ERROR", file=".", line=1, detail=err))
