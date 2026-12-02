@@ -168,6 +168,33 @@ class TestKoreanAntiSlop(unittest.TestCase):
         self.assertTrue(result["strict_pass"], result["findings"])
         self.assertEqual(result["total_findings"], 0)
 
+    def test_korean_double_passive_catches_nfc_inflections_without_single_passive_fp(self) -> None:
+        for sample in (
+            "캐시 정책이 설정되어진다.",
+            "미리 준비되어진 설정이다.",
+            "처리량이 증가되어졌다는 기록이 남았다.",
+            "결과가 그렇게 보여진 셈이다.",
+            "로그에 오류가 보여졌다.",
+            "설정이 자동으로 적용되어집니다.",
+        ):
+            with self.subTest(sample=sample):
+                result = check_slop.analyze_text(sample)
+                self.assertFalse(result["strict_pass"], sample)
+                rule_ids = {item["rule_id"] for item in result["findings"]}
+                self.assertIn("ko-double-passive", rule_ids)
+
+        for natural in (
+            "주어진 조건에서 테스트를 실행한다.",
+            "세 단계로 이루어진 배포 절차다.",
+            "자동으로 만들어진 설정 파일이다.",
+            "설정이 정상으로 보인다.",
+            "배포가 완료되었다.",
+        ):
+            with self.subTest(natural=natural):
+                result = check_slop.analyze_text(natural)
+                self.assertTrue(result["strict_pass"], result["findings"])
+                self.assertEqual(result["total_findings"], 0, result["findings"])
+
 
 class TestThresholdsAndCLI(unittest.TestCase):
     """Verify co-occurrence thresholds and CLI --strict / --json interface."""

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -121,6 +122,14 @@ CONDITIONAL_OPTIONAL_DIMS = {
     "i6_deployment_migration_recovery",
     "o4_deployment_safety_drift_dr",
 }
+STAGE_PROFILE_DIGITS = {
+    "requirement": "1234",
+    "implementation": "2",
+    "verification": "3",
+    "operation": "4",
+}
+_PROFILE_SUB_RE = r"(?:[.:][A-Za-z0-9][A-Za-z0-9._-]{0,63})?"
+_V7_WAIVER_ID_RE = re.compile(r"^V7:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 VALID_DIM_STATUSES = {"SCORED", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"}
 VALID_GATE_STATUSES = {"CLEAR", "TRIGGERED", "UNKNOWN", "INSUFFICIENT_EVIDENCE", "NOT_APPLICABLE"}
@@ -195,10 +204,32 @@ def _aware_datetime(value: str | datetime) -> datetime:
     return value
 
 
+def _classify_exception_target(
+    raw_target: Any,
+    stage: str,
+    aliases: dict[str, str],
+    conditional_targets: set[str],
+) -> tuple[str | None, str | None]:
+    if not isinstance(raw_target, str) or not raw_target or raw_target != raw_target.strip():
+        return None, None
+    canonical = aliases.get(raw_target, raw_target)
+    if canonical in conditional_targets:
+        return "conditional_optional", canonical
+    if stage == "verification" and (
+        canonical == "v7_defect_disposition_preflight_signoff" or _V7_WAIVER_ID_RE.fullmatch(raw_target)
+    ):
+        return "v7_waiver", raw_target
+    stage_digits = STAGE_PROFILE_DIGITS.get(stage)
+    if stage_digits and re.fullmatch(rf"[ADS][{stage_digits}]{_PROFILE_SUB_RE}", raw_target):
+        return "profile_exclusion", raw_target
+    return None, None
+
+
 def _approved_exception_targets(
     exceptions: Any,
+    stage: str,
     aliases: dict[str, str],
-    allowed_targets: set[str],
+    conditional_targets: set[str],
     now: datetime | None,
     errors: list[str],
 ) -> set[str]:
@@ -211,9 +242,14 @@ def _approved_exception_targets(
         if not isinstance(exc, dict):
             errors.append(f"{label} must be an object")
             continue
-        target = _canonical_id(exc.get("target_id"), aliases)
-        if target not in allowed_targets:
-            errors.append(f"{label}.target_id must identify a conditional-optional dimension for this stage")
+        kind, target = _classify_exception_target(
+            exc.get("target_id"), stage, aliases, conditional_targets
+        )
+        if kind is None:
+            errors.append(
+                f"{label}.target_id must identify a conditional-optional dimension, "
+                f"stage-valid profile exclusion, or Verification V7 waiver for stage {stage}"
+            )
         approved = _nonempty_string(exc.get("approved_by"))
         if not approved:
             errors.append(f"{label}.approved_by must be a non-empty string")
@@ -225,8 +261,12 @@ def _approved_exception_targets(
         except ValueError:
             errors.append(f"{label}.expires_at must be a timezone-aware ISO-8601 timestamp")
             continue
-        if target in allowed_targets and approved and now is not None and expires > now:
-            targets.add(target)
+        if kind == "conditional_optional":
+            if target is not None and approved and now is not None and expires > now:
+                targets.add(target)
+        elif kind in ("v7_waiver", "profile_exclusion"):
+            if now is not None and expires <= now:
+                errors.append(f"{label}.expires_at is expired for {exc.get('target_id')}")
     return targets
 
 
@@ -308,7 +348,7 @@ def evaluate_sdlc_report(
 
     exceptions = report.get("exceptions", [])
     exception_targets = _approved_exception_targets(
-        exceptions, aliases, CONDITIONAL_OPTIONAL_DIMS.intersection(expected_dims), now_dt, errors
+        exceptions, stage, aliases, CONDITIONAL_OPTIONAL_DIMS.intersection(expected_dims), now_dt, errors
     )
 
     raw_dims = report.get("dimensions")
