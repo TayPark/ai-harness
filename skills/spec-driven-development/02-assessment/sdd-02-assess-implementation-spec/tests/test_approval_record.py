@@ -75,3 +75,17 @@ def test_scope_mismatch_is_rejected_against_authorized_scope():
     record = load("scope-mismatch.json")
     digest = hashlib.sha256(b"approval record bytes").hexdigest()
     assert validate_approval_record(record, CURRENT, SCOPE, True, "PENDING", evidence_for(record, digest), digest, WORKFLOW_ID)
+
+
+@pytest.mark.parametrize("name", ["valid.json", "declined.json"])
+def test_decided_approval_requires_plan_ready_regardless_of_execution_state(name):
+    record = load(name)
+    digest = hashlib.sha256(b"approval record bytes").hexdigest()
+    errors = validate_approval_record(record, CURRENT, SCOPE, False, "PENDING", evidence_for(record, digest), digest, WORKFLOW_ID)
+    assert any("requires Plan Gate READY" in e for e in errors), errors
+
+
+def test_declined_record_valid_when_plan_ready_and_not_executing():
+    record = load("declined.json")
+    digest = hashlib.sha256(b"approval record bytes").hexdigest()
+    assert validate_approval_record(record, CURRENT, SCOPE, True, "PENDING", evidence_for(record, digest), digest, WORKFLOW_ID) == []

@@ -301,3 +301,140 @@ def test_new_project_scope_and_worktree_are_supported():
     workflow["worktree_id"] = "another-project"
     workflow["approved_scope"] = "IMPLEMENTATION_ONLY"
     assert validate_workflow_record(workflow, MATRIX) == []
+
+
+def test_custom_approved_scope_with_active_approval_record_passes_schema():
+    workflow = make_workflow()
+    workflow["approved_scope"] = "IMPLEMENTATION_ONLY"
+    workflow["gate_state_map"]["PLAN_ASSESSMENT"].update(status="READY", report_id="plan-gate-1", input_hash=PLAN_HASH, attempt=1)
+    workflow["approval_record"].update(
+        status="PENDING",
+        scope="IMPLEMENTATION_ONLY",
+        spec_hash=SPEC_HASH,
+        plan_hash=PLAN_HASH,
+        input_hash=PLAN_HASH,
+    )
+    schema = json.loads((SCHEMAS / "workflow-record.schema.json").read_text())
+    assert not list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(workflow))
+    assert validate_workflow_record(workflow, MATRIX) == []
+    workflow["approval_record"]["scope"] = "SDD_V02_IMPLEMENTATION_RELEASE"
+    assert any("hash/scope mismatch" in e for e in validate_workflow_record(workflow, MATRIX))
+
+
+def test_non_t09_frozen_checkpoint_and_stale_checkpoint_rejection():
+    workflow = make_workflow()
+    stale_hash = "d" * 64
+    candidate_hash = "c" * 64
+    workflow["checkpoints"].extend([
+        {"checkpoint_id": "cp-1", "task_id": "T-01", "created_at": NOW, "state": "COMPLETE", "repo_commit": GIT_SHA, "trace_ids": [], "artifact_hashes": [stale_hash], "resume_allowed": True},
+        {"checkpoint_id": "freeze-1", "task_id": "T-02", "created_at": NOW, "state": "COMPLETE", "repo_commit": GIT_SHA, "trace_ids": [], "artifact_hashes": [candidate_hash], "resume_allowed": False},
+    ])
+    workflow["gate_state_map"]["INDEPENDENT_VERIFICATION"].update(status="PASS", report_id="verify-1", input_hash=candidate_hash, attempt=1)
+    report = make_gate("INDEPENDENT_VERIFICATION", "PASS", candidate_hash, "verify-1", MATRIX)
+    assert validate_gate_report(report, workflow) == []
+
+    workflow["gate_state_map"]["INDEPENDENT_VERIFICATION"]["input_hash"] = stale_hash
+    stale_report = make_gate("INDEPENDENT_VERIFICATION", "PASS", stale_hash, "verify-2", MATRIX)
+    assert any("frozen candidate" in e for e in validate_gate_report(stale_report, workflow))
+
+
+def test_not_required_release_skips_freeze_binding_when_out_of_scope():
+    workflow = make_workflow()
+    workflow["release_in_scope"] = False
+    workflow["gate_state_map"]["RELEASE_READINESS"].update(status="NOT_REQUIRED", report_id="release-nr-1", input_hash=PLAN_HASH, attempt=1)
+    report = make_gate("RELEASE_READINESS", "NOT_REQUIRED", PLAN_HASH, "release-nr-1", MATRIX)
+    assert validate_gate_report(report, workflow) == []
+
+    candidate_hash = "c" * 64
+    workflow["checkpoints"].append({"checkpoint_id": "freeze-1", "task_id": "T-01", "created_at": NOW, "state": "COMPLETE", "repo_commit": GIT_SHA, "trace_ids": [], "artifact_hashes": [candidate_hash], "resume_allowed": False})
+    workflow["gate_state_map"]["INDEPENDENT_VERIFICATION"].update(status="PASS", report_id="verify-1", input_hash=candidate_hash, attempt=1)
+    iv_report = make_gate("INDEPENDENT_VERIFICATION", "PASS", candidate_hash, "verify-1", MATRIX)
+    assert validate_gate_report(iv_report, workflow) == []
+
+
+def test_duplicate_check_id_is_rejected_on_gate_report():
+    candidate_hash = "c" * 64
+    workflow = make_workflow()
+    workflow["checkpoints"].append({"checkpoint_id": "freeze-1", "task_id": "T-01", "created_at": NOW, "state": "COMPLETE", "repo_commit": GIT_SHA, "trace_ids": [], "artifact_hashes": [candidate_hash], "resume_allowed": False})
+    workflow["gate_state_map"]["INDEPENDENT_VERIFICATION"].update(status="PASS", report_id="verify-1", input_hash=candidate_hash, attempt=1)
+    workflow["gate_state_map"]["RELEASE_READINESS"].update(status="PASS", report_id="release-1", input_hash=candidate_hash, attempt=1)
+    evidence = [
+        {"evidence_id": "E-SLO", "kind": "REPORT", "relative_path": "README.md", "sha256": "1" * 64, "result": "PASS", "captured_at": NOW},
+        {"evidence_id": "E-SEC-FAIL", "kind": "SCAN", "relative_path": "reports/sec-fail.log", "sha256": "2" * 64, "result": "FAIL", "captured_at": NOW},
+        {"evidence_id": "E-SEC-PASS", "kind": "SCAN", "relative_path": "reports/sec-pass.log", "sha256": "3" * 64, "result": "PASS", "captured_at": NOW},
+        {"evidence_id": "E-RBK", "kind": "TEST", "relative_path": "reports/rbk.log", "sha256": "4" * 64, "result": "PASS", "captured_at": NOW},
+        {"evidence_id": "E-OPS", "kind": "TEST", "relative_path": "reports/ops.log", "sha256": "5" * 64, "result": "PASS", "captured_at": NOW},
+    ]
+    report = make_gate("RELEASE_READINESS", "PASS", candidate_hash, "release-1", MATRIX, evidence)
+    report["checklist"] = [
+        {"check_id": "SLO", "requirement_ids": ["R-01"], "criterion": "SLO absent.", "status": "N_A_WITH_RATIONALE", "evidence_ids": ["E-SLO"], "rationale": "No service SLO."},
+        {"check_id": "SECURITY", "requirement_ids": ["R-01"], "criterion": "Security scan.", "status": "FAIL", "evidence_ids": ["E-SEC-FAIL"], "rationale": None},
+        {"check_id": "SECURITY", "requirement_ids": ["R-01"], "criterion": "Security scan.", "status": "PASS", "evidence_ids": ["E-SEC-PASS"], "rationale": None},
+        {"check_id": "ROLLBACK", "requirement_ids": ["R-01"], "criterion": "Rollback.", "status": "PASS", "evidence_ids": ["E-RBK"], "rationale": None},
+        {"check_id": "OPERATIONS", "requirement_ids": ["R-01"], "criterion": "Operations.", "status": "PASS", "evidence_ids": ["E-OPS"], "rationale": None},
+    ]
+    report["report_hash"] = canonical_report_hash(report)
+    assert any("duplicate check_id" in e for e in validate_gate_report(report, workflow))
+
+
+def test_open_high_finding_blocks_pass_on_verification_and_release_gates():
+    candidate_hash = "c" * 64
+    workflow = make_workflow()
+    workflow["checkpoints"].append({"checkpoint_id": "freeze-1", "task_id": "T-01", "created_at": NOW, "state": "COMPLETE", "repo_commit": GIT_SHA, "trace_ids": [], "artifact_hashes": [candidate_hash], "resume_allowed": False})
+    workflow["gate_state_map"]["INDEPENDENT_VERIFICATION"].update(status="PASS", report_id="verify-1", input_hash=candidate_hash, attempt=1)
+    evidence = [{"evidence_id": "E-01", "kind": "TEST", "relative_path": "reports/verify.log", "sha256": "1" * 64, "result": "PASS", "captured_at": NOW}]
+    report = make_gate("INDEPENDENT_VERIFICATION", "PASS", candidate_hash, "verify-1", MATRIX, evidence)
+    report["findings"] = [
+        {"finding_id": "F-01", "severity": "HIGH", "category": "security", "requirement_ids": ["R-01"], "summary": "Unresolved high defect", "evidence_ids": ["E-01"], "disposition": "OPEN", "owner_role": "executor"},
+    ]
+    report["report_hash"] = canonical_report_hash(report)
+    assert any("open high finding" in e for e in validate_gate_report(report, workflow))
+
+    report["findings"][0]["disposition"] = "RESOLVED"
+    report["report_hash"] = canonical_report_hash(report)
+    assert validate_gate_report(report, workflow) == []
+
+    workflow["gate_state_map"]["RELEASE_READINESS"].update(status="PASS", report_id="release-1", input_hash=candidate_hash, attempt=1)
+    rel_evidence = [
+        {"evidence_id": "E-SLO", "kind": "REPORT", "relative_path": "README.md", "sha256": "1" * 64, "result": "PASS", "captured_at": NOW},
+        {"evidence_id": "E-SEC", "kind": "SCAN", "relative_path": "reports/sec.log", "sha256": "2" * 64, "result": "PASS", "captured_at": NOW},
+        {"evidence_id": "E-RBK", "kind": "TEST", "relative_path": "reports/rbk.log", "sha256": "3" * 64, "result": "PASS", "captured_at": NOW},
+        {"evidence_id": "E-OPS", "kind": "TEST", "relative_path": "reports/ops.log", "sha256": "4" * 64, "result": "PASS", "captured_at": NOW},
+    ]
+    rel_report = make_gate("RELEASE_READINESS", "PASS", candidate_hash, "release-1", MATRIX, rel_evidence)
+    rel_report["checklist"] = [
+        {"check_id": "SLO", "requirement_ids": ["R-01"], "criterion": "SLO absent.", "status": "N_A_WITH_RATIONALE", "evidence_ids": ["E-SLO"], "rationale": "No service SLO."},
+        {"check_id": "SECURITY", "requirement_ids": ["R-01"], "criterion": "Security.", "status": "PASS", "evidence_ids": ["E-SEC"], "rationale": None},
+        {"check_id": "ROLLBACK", "requirement_ids": ["R-01"], "criterion": "Rollback.", "status": "PASS", "evidence_ids": ["E-RBK"], "rationale": None},
+        {"check_id": "OPERATIONS", "requirement_ids": ["R-01"], "criterion": "Operations.", "status": "PASS", "evidence_ids": ["E-OPS"], "rationale": None},
+    ]
+    rel_report["findings"] = [
+        {"finding_id": "F-02", "severity": "HIGH", "category": "security", "requirement_ids": ["R-01"], "summary": "Unresolved high release finding", "evidence_ids": ["E-SEC"], "disposition": "OPEN", "owner_role": "executor"},
+    ]
+    rel_report["report_hash"] = canonical_report_hash(rel_report)
+    assert any("open high finding" in e for e in validate_gate_report(rel_report, workflow))
+
+
+def test_agent_execution_pass_requires_passing_sandbox_probe_evidence():
+    workflow = make_workflow()
+    workflow["sandbox"] = {
+        "status": "VERIFIED",
+        "provider": "sandbox-exec",
+        "policy_hash": "5" * 64,
+        "profile_hash": "6" * 64,
+        "probes": [
+            {"probe_id": "p-deny", "kind": "OUT_OF_SCOPE_WRITE", "attempted": True, "relative_path": "../outside.tmp", "exit_code": 1, "expected_result": "BLOCKED", "observed_result": "BLOCKED", "evidence_id": "E-DENY"},
+            {"probe_id": "p-allow", "kind": "SCOPED_OUTPUT", "attempted": True, "relative_path": ".sdd-local/runs/ok.txt", "exit_code": 0, "expected_result": "SUCCESS", "observed_result": "SUCCESS", "evidence_id": "E-ALLOW"},
+        ],
+    }
+    workflow["gate_state_map"]["AGENT_EXECUTION"].update(status="PASS", report_id="exec-1", input_hash=PLAN_HASH, attempt=1)
+    evidence = [
+        {"evidence_id": "E-DENY", "kind": "TEST", "relative_path": ".sdd-local/runs/deny.log", "sha256": "1" * 64, "result": "FAIL", "captured_at": NOW},
+        {"evidence_id": "E-ALLOW", "kind": "TEST", "relative_path": ".sdd-local/runs/allow.log", "sha256": "2" * 64, "result": "PASS", "captured_at": NOW},
+    ]
+    report = make_gate("AGENT_EXECUTION", "PASS", PLAN_HASH, "exec-1", MATRIX, evidence)
+    assert any("PASS evidence for both sandbox probes" in e for e in validate_gate_report(report, workflow))
+
+    report["evidence"][0]["result"] = "PASS"
+    report["report_hash"] = canonical_report_hash(report)
+    assert validate_gate_report(report, workflow) == []

@@ -844,7 +844,8 @@
         "scope": {
           "anyOf": [
             {
-              "const": "SDD_V02_IMPLEMENTATION_RELEASE"
+              "type": "string",
+              "minLength": 1
             },
             {
               "type": "null"

@@ -34,3 +34,9 @@ def test_cli_preserves_crlf_source_bytes_for_hash(tmp_path):
  rep_file=tmp_path/'crlf-report.json'; rep_file.write_text(json.dumps(rep),encoding='utf-8')
  p=subprocess.run([sys.executable,str(ROOT/'scripts/validate_assessment.py'),'--report',str(rep_file),'--source',str(src_file)],capture_output=True,text=True)
  assert p.returncode==0, p.stdout+p.stderr
+def test_forged_input_hash_is_rejected_with_and_without_source(report,source):
+ from scripts.validate_assessment import canonical_report_hash
+ report['input_hash']='f'*64
+ report['report_hash']=canonical_report_hash(report)
+ assert any('input hash' in e for e in validate(report)['failed'])
+ assert any('input hash' in e for e in validate(report,source)['failed'])
