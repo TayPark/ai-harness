@@ -29,11 +29,14 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "constraints": [],
   "required_reading": [],
   "verification_commands": [],
+  "budget": {"max_iterations": 12, "max_duration_s": 600, "max_tokens": 200000, "max_cost_usd": 2.0},
   "cache_cohort": "ro | rw | verify | none",
   "cache_key": "<run_id>-<cohort>",
   "shared_prefix_ref": {"path": ".work/handoffs/<run_id>/prefix.<cohort>.xml", "sha256": "<64-hex>"}
 }
 ```
+
+`budget` is optional. When present, `max_iterations`, `max_duration_s`, and `max_tokens` must be positive integers and `max_cost_usd` must be a positive number.
 
 ### `ReturnPacket` (Implementer / Scout -> Orchestrator)
 
@@ -44,6 +47,7 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "role": "implementer",
   "model_used": "model-identifier",
   "status": "complete | incomplete | blocked",
+  "stop_reason": "completed | max_iterations | max_duration | max_tokens | max_cost | two_strike_halt | scope_violation | consent_required | env_blocked",
   "target_revision": "wip-commit-sha-or-git-write-tree-hash",
   "summary": "Concise factual summary",
   "changed_files": [],
@@ -81,6 +85,7 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "schema_version": "1.0",
   "task_id": "T-01",
   "failure_type": "logic_fail | scope_violation | interface_mismatch | consent_required | env_blocked",
+  "stop_reason": "completed | max_iterations | max_duration | max_tokens | max_cost | two_strike_halt | scope_violation | consent_required | env_blocked",
   "attempts_made": 2,
   "uncommitted_state": "preserved | stashed | reverted",
   "error_trace_excerpt": "Max 10 lines",
@@ -119,8 +124,13 @@ Reference only when a custom runner invokes provider APIs directly (CLI hosts ma
 | **OpenAI** | Deterministic `prompt_cache_key` (`<run_id>-<cohort>`) | `input_tokens = usage.prompt_tokens`, `cached_read_tokens = cached_tokens` |
 | **Gemini** | Explicit `cachedContent` per cohort or implicit prefix | `input_tokens = prompt_token_count`, `cached_read_tokens = cached_content_token_count` |
 
-## Mechanical Validation
+## Mechanical Validation and Runtime Hook Enforcement
 
 - Freeze deterministic Layer 3 snapshots with `python3 harness/scripts/harness.py freeze-prefix --output <path> --input <f1> [<f2> ...]`.
-- Validate every emitted JSON envelope and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
+- Validate every emitted JSON envelope, optional `budget` bounds, optional `stop_reason` enum, and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
 - Verify worker `write_scope` compliance before review or integration with `python3 harness/scripts/harness.py check-scope <task_request.json> --repo <dir>`.
+- Track stateful strikes and budget consumption in `.work/handoffs/<run_id>/.state.json`. `validate-packet` checks per-`task_id` `logic_fail` strikes and cumulative iterations, duration, tokens, and cost against `TaskRequest.budget`, halting with `two_strike_halt` or the matching budget `stop_reason`.
+- Enforce runtime boundaries on Antigravity via `harness.py` hook subcommands:
+  - `hook-guard` (`PreToolUse`): evaluates secret-path access and banned `gemini-3.8-flash` overrides (`deny`) plus destructive filesystem/git, DB DDL/DML, and infra mutations (`force_ask`). Defaults to `AI_HARNESS_HOOK_MODE=audit` (logs redacted would-be `deny`/`force_ask` events to `~/.local/state/ai-harness/traces.jsonl` and returns `allow`); set `AI_HARNESS_HOOK_MODE=enforce` to activate blocking, or `AI_HARNESS_NO_HOOKS=1` to bypass.
+  - `hook-budget` (`PreInvocation` / `Stop`): returns `{"terminationBehavior": "terminate"}` when `invocationNum > max_iterations`, and updates `.work/handoffs/<run_id>/.state.json` on `Stop` with `executionNum` and `terminationReason`.
+  - `hook-telemetry` (`PostToolUse` / `Stop`): appends redacted tool-call and termination records to `~/.local/state/ai-harness/traces.jsonl`.

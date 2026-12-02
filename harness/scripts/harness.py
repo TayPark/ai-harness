@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -30,7 +31,11 @@ UPSTREAM_LOCK = HARNESS_DIR / "upstream-skills.lock.json"
 GENERATED_HEADER = "# GENERATED FROM ai-harness (TayPark/ai-harness) - DO NOT EDIT DIRECTLY\n"
 HOOK_MARKER = "# ai-harness-sync"
 ANTIGRAVITY_HOOK_KEY = "ai-harness-sync"
+ANTIGRAVITY_GUARD_KEY = "ai-harness-guard"
+ANTIGRAVITY_BUDGET_KEY = "ai-harness-budget"
+ANTIGRAVITY_TELEMETRY_KEY = "ai-harness-telemetry"
 DEFAULT_TTL_SECONDS = 10800  # 3 hours
+DEFAULT_MAX_ITERATIONS = 30
 MAX_BACKUPS = 10
 PUBLIC_EXCLUDED_SKILLS = {"career-management", ".sdd-local"}
 
@@ -470,13 +475,72 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
     data = load_json_file(hooks_file)
 
     if kind == "antigravity":
-        cmd = f'python3 "{script_path}" hook-sync --json --home "{home}" {HOOK_MARKER}'
+        sync_cmd = f'python3 "{script_path}" hook-sync --json --home "{home}" {HOOK_MARKER}'
+        guard_cmd = f'python3 "{script_path}" hook-guard --home "{home}"'
+        budget_pre_cmd = f'python3 "{script_path}" hook-budget --event PreInvocation --home "{home}"'
+        budget_stop_cmd = f'python3 "{script_path}" hook-budget --event Stop --home "{home}"'
+        telemetry_post_cmd = f'python3 "{script_path}" hook-telemetry --event PostToolUse --home "{home}"'
+        telemetry_stop_cmd = f'python3 "{script_path}" hook-telemetry --event Stop --home "{home}"'
         data[ANTIGRAVITY_HOOK_KEY] = {
             "enabled": True,
             "SessionStart": [
                 {
                     "type": "command",
-                    "command": cmd,
+                    "command": sync_cmd,
+                    "timeout": 5,
+                }
+            ],
+        }
+        data[ANTIGRAVITY_GUARD_KEY] = {
+            "enabled": True,
+            "PreToolUse": [
+                {
+                    "matcher": ".*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": guard_cmd,
+                            "timeout": 5,
+                        }
+                    ],
+                }
+            ],
+        }
+        data[ANTIGRAVITY_BUDGET_KEY] = {
+            "enabled": True,
+            "PreInvocation": [
+                {
+                    "type": "command",
+                    "command": budget_pre_cmd,
+                    "timeout": 5,
+                }
+            ],
+            "Stop": [
+                {
+                    "type": "command",
+                    "command": budget_stop_cmd,
+                    "timeout": 5,
+                }
+            ],
+        }
+        data[ANTIGRAVITY_TELEMETRY_KEY] = {
+            "enabled": True,
+            "PostToolUse": [
+                {
+                    "matcher": ".*",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": telemetry_post_cmd,
+                            "timeout": 5,
+                        }
+                    ],
+                }
+            ],
+            "Stop": [
+                {
+                    "type": "command",
+                    "command": telemetry_stop_cmd,
                     "timeout": 5,
                 }
             ],
@@ -535,7 +599,10 @@ def cmd_sync(home: Path, skip_hooks: bool = False, quiet: bool = False) -> dict[
     role_sources: list[Path] = sorted(ROLES_DIR.glob("*.md")) + [
         CORE_DIR / "CONTRACTS.md",
         CORE_DIR / "ROUTING.md",
+        CORE_DIR / "TOOLCHAIN.md",
     ]
+    if (CORE_DIR / "MEMORY.md").is_file():
+        role_sources.append(CORE_DIR / "MEMORY.md")
 
     new_managed_symlinks: set[str] = set()
     new_managed_role_files: set[str] = set()
@@ -766,11 +833,77 @@ def cmd_hook_sync(home: Path, emit_json: bool, ttl: int, worker: bool) -> int:
 PACKET_MAX_BYTES = 4096
 BANNED_GEMINI_MODEL_SUBSTR = "gemini-3.8-flash"
 CACHE_COHORTS = {"ro", "rw", "verify", "none"}
+STOP_REASONS = {
+    "completed",
+    "max_iterations",
+    "max_duration",
+    "max_tokens",
+    "max_cost",
+    "two_strike_halt",
+    "scope_violation",
+    "consent_required",
+    "env_blocked",
+}
+BUDGET_INT_FIELDS = ("max_iterations", "max_duration_s", "max_tokens")
+BUDGET_FLOAT_FIELDS = ("max_cost_usd",)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 DEFAULT_FREEZE_MAX_BYTES = 524288
 VOLATILE_PATTERNS = (
     re.compile(r"\b20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?\b"),
     re.compile(r"\b(?:current_time|attempt_count|retry_count)\b"),
+)
+DESTRUCTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("destructive fs (rm -rf)", re.compile(r"\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f|-[a-zA-Z]*f[a-zA-Z]*r|-r\s+-f|-f\s+-r)\b")),
+    ("destructive git (git push)", re.compile(r"\bgit\b[^;&|\n]*\bpush\b")),
+    ("destructive git (git reset --hard)", re.compile(r"\bgit\b[^;&|\n]*\breset\b[^;&|\n]*--hard\b")),
+    ("destructive git (git branch -D)", re.compile(r"\bgit\b[^;&|\n]*\bbranch\b[^;&|\n]*-D\b")),
+    ("destructive git (gh pr merge)", re.compile(r"\bgh\s+pr\s+merge\b")),
+    ("destructive db DDL/DML", re.compile(r"\b(?:DROP\s+|TRUNCATE\s+|ALTER\s+TABLE\b|DELETE\s+FROM\b)", re.IGNORECASE)),
+    ("infra mutation (kubectl)", re.compile(r"\bkubectl\s+")),
+    ("infra mutation (terraform apply/destroy)", re.compile(r"\bterraform\s+(?:apply|destroy)\b")),
+    ("infra mutation (aws)", re.compile(r"\baws\s+")),
+    ("infra mutation (gcloud)", re.compile(r"\bgcloud\s+")),
+)
+PATH_ARG_KEYS = {
+    "path",
+    "file",
+    "file_path",
+    "filepath",
+    "targetfile",
+    "absolutepath",
+    "directorypath",
+    "searchpath",
+    "targetdirectory",
+    "cwd",
+    "output",
+    "input",
+    "target",
+    "source",
+    "src",
+    "dst",
+}
+COMMAND_ARG_KEYS = {"commandline", "command", "cmd", "script", "sql", "query"}
+SECRET_KEY_SUBSTRS = (
+    "api_key",
+    "apikey",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "authorization",
+    "cookie",
+    "private_key",
+    "credential",
+)
+SECRET_VALUE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"), "[REDACTED]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}\b"), "[REDACTED]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED]"),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"), "[REDACTED]"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"), "[REDACTED]"),
+    (re.compile(r"((?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY)\s*=\s*)[^\s\"'&;]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----"), "[REDACTED]"),
 )
 
 
@@ -785,6 +918,312 @@ def _is_secret_path(path: Path) -> bool:
     if ".ssh" in path.parts:
         return True
     return False
+
+
+def _read_hook_stdin() -> dict[str, Any]:
+    if sys.stdin.isatty():
+        return {}
+    try:
+        raw = sys.stdin.read(262144)
+    except OSError:
+        return {}
+    if not raw or not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _iter_arg_leaves(obj: Any, parent_key: str = "") -> list[tuple[str, str]]:
+    leaves: list[tuple[str, str]] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            k_str = str(k)
+            leaves.extend(_iter_arg_leaves(v, k_str))
+    elif isinstance(obj, list):
+        for item in obj:
+            leaves.extend(_iter_arg_leaves(item, parent_key))
+    elif isinstance(obj, str):
+        leaves.append((parent_key, obj))
+    return leaves
+
+
+def _tokenize_command(cmd_str: str) -> list[str]:
+    try:
+        return shlex.split(cmd_str)
+    except ValueError:
+        return cmd_str.split()
+
+
+def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
+    model_name = event.get("modelName")
+    if isinstance(model_name, str) and BANNED_GEMINI_MODEL_SUBSTR in model_name.lower():
+        return {"decision": "deny", "reason": f"banned model '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
+
+    tool_call = event.get("toolCall") if isinstance(event.get("toolCall"), dict) else {}
+    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
+    if not args and isinstance(event.get("args"), dict):
+        args = event["args"]
+
+    force_ask_reason: str | None = None
+    for key, val in _iter_arg_leaves(args):
+        kl = key.lower()
+        if "model" in kl and BANNED_GEMINI_MODEL_SUBSTR in val.lower():
+            return {"decision": "deny", "reason": f"banned model override '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
+
+        if kl in PATH_ARG_KEYS or kl.endswith("_path") or kl.endswith("path") or kl.endswith("file"):
+            stripped = val.strip()
+            if stripped and _is_secret_path(Path(stripped)):
+                return {"decision": "deny", "reason": f"secret path access blocked: {stripped}"}
+
+        if kl in COMMAND_ARG_KEYS:
+            if BANNED_GEMINI_MODEL_SUBSTR in val.lower():
+                return {"decision": "deny", "reason": f"banned model override '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
+            for tok in _tokenize_command(val):
+                cleaned = tok.strip("<>'\"`;|&()")
+                if not cleaned:
+                    continue
+                candidates = [cleaned]
+                if "=" in cleaned:
+                    candidates.append(cleaned.split("=", 1)[1].strip("'\""))
+                for cand in candidates:
+                    if cand and _is_secret_path(Path(cand)):
+                        return {"decision": "deny", "reason": f"secret path access blocked: {cand}"}
+            if force_ask_reason is None:
+                for label, pat in DESTRUCTIVE_PATTERNS:
+                    if pat.search(val):
+                        force_ask_reason = f"explicit confirmation required for {label}"
+                        break
+
+    if force_ask_reason is not None:
+        return {"decision": "force_ask", "reason": force_ask_reason}
+    return {"decision": "allow"}
+
+
+def cmd_hook_guard(home: Path) -> int:
+    if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
+        print(json.dumps({"decision": "allow"}))
+        return 0
+    event = _read_hook_stdin()
+    result = evaluate_pre_tool_use(event)
+    mode = os.environ.get("AI_HARNESS_HOOK_MODE", "audit").strip().lower()
+    if mode != "enforce" and result.get("decision") != "allow":
+        append_trace(
+            home,
+            event,
+            event_kind="PreToolUseAudit",
+            extra={
+                "would_decide": result.get("decision"),
+                "reason": _redact_secrets(result.get("reason", "")),
+            },
+        )
+        print(json.dumps({"decision": "allow"}))
+        return 0
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def run_state_path(repo_dir: Path, run_id: str) -> Path:
+    return repo_dir / ".work" / "handoffs" / run_id / ".state.json"
+
+
+def check_run_budget_state(
+    state_path: Path,
+    budget: dict[str, Any] | None = None,
+    max_strikes: int = 2,
+    now_ts: float | None = None,
+) -> tuple[bool, str | None, dict[str, Any]]:
+    state = load_json_file(state_path) if state_path.is_file() else {}
+    strikes = state.get("consecutive_failures", state.get("strikes", 0))
+    if isinstance(strikes, int) and not isinstance(strikes, bool) and strikes >= max_strikes:
+        return False, "two_strike_halt", state
+
+    eff_budget = budget if isinstance(budget, dict) else (state.get("budget") if isinstance(state.get("budget"), dict) else {})
+    if eff_budget:
+        iters = state.get("iterations", state.get("invocation_num", 0))
+        max_iters = eff_budget.get("max_iterations")
+        if isinstance(max_iters, int) and not isinstance(max_iters, bool) and isinstance(iters, int) and iters > max_iters:
+            return False, "max_iterations", state
+
+        max_dur = eff_budget.get("max_duration_s")
+        if isinstance(max_dur, (int, float)) and not isinstance(max_dur, bool):
+            elapsed = state.get("elapsed_s")
+            if elapsed is None and isinstance(state.get("started_at"), (int, float)):
+                elapsed = (now_ts if now_ts is not None else time.time()) - float(state["started_at"])
+            if isinstance(elapsed, (int, float)) and elapsed > max_dur:
+                return False, "max_duration", state
+
+        max_tok = eff_budget.get("max_tokens")
+        tok_used = state.get("tokens_used", 0)
+        if isinstance(max_tok, int) and not isinstance(max_tok, bool) and isinstance(tok_used, int) and tok_used > max_tok:
+            return False, "max_tokens", state
+
+        max_cost = eff_budget.get("max_cost_usd")
+        cost_used = state.get("cost_usd", 0.0)
+        if isinstance(max_cost, (int, float)) and not isinstance(max_cost, bool) and isinstance(cost_used, (int, float)) and cost_used > max_cost:
+            return False, "max_cost", state
+
+    return True, None, state
+
+
+def update_run_budget_state(state_path: Path, updates: dict[str, Any]) -> dict[str, Any]:
+    state = load_json_file(state_path) if state_path.is_file() else {}
+    state.update(updates)
+    state["updated_at"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    atomic_write_json(state_path, state)
+    return state
+
+
+def evaluate_budget_event(
+    event: dict[str, Any],
+    home: Path,
+    event_kind: str | None = None,
+    max_iterations: int | None = None,
+) -> dict[str, Any]:
+    resolved_kind = event_kind
+    if not resolved_kind:
+        if "invocationNum" in event:
+            resolved_kind = "PreInvocation"
+        elif "terminationReason" in event or "executionNum" in event:
+            resolved_kind = "Stop"
+        else:
+            resolved_kind = "PreInvocation"
+
+    if resolved_kind == "Stop":
+        sdir = state_dir_for(home)
+        sdir.mkdir(parents=True, exist_ok=True)
+        state_file = sdir / "budget-state.json"
+        conv_id = str(event.get("conversationId") or "default")
+        all_state = load_json_file(state_file) if state_file.is_file() else {}
+        all_state[conv_id] = {
+            "executionNum": event.get("executionNum"),
+            "terminationReason": event.get("terminationReason"),
+            "error": _redact_secrets(event.get("error")) if event.get("error") is not None else None,
+            "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        }
+        atomic_write_json(state_file, all_state)
+        return {}
+
+    limit = max_iterations
+    if limit is None:
+        raw_env = os.environ.get("AI_HARNESS_MAX_ITERATIONS", str(DEFAULT_MAX_ITERATIONS))
+        try:
+            limit = max(1, int(raw_env))
+        except ValueError:
+            limit = DEFAULT_MAX_ITERATIONS
+
+    inv_num = event.get("invocationNum")
+    if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > limit:
+        msg = (
+            f"ai-harness budget exceeded: invocationNum ({inv_num}) > "
+            f"max_iterations ({limit}) [stop_reason=max_iterations]"
+        )
+        return {
+            "terminationBehavior": "terminate",
+            "injectSteps": [{"errorMessage": {"userMessage": msg}}],
+        }
+    return {}
+
+
+def cmd_hook_budget(home: Path, event_kind: str | None = None, max_iterations: int | None = None) -> int:
+    if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
+        print("{}")
+        return 0
+    event = _read_hook_stdin()
+    result = evaluate_budget_event(event, home, event_kind=event_kind, max_iterations=max_iterations)
+    mode = os.environ.get("AI_HARNESS_HOOK_MODE", "enforce").strip().lower()
+    if mode == "audit" and result.get("terminationBehavior") == "terminate":
+        print(f"[audit] hook-budget would terminate: {result}", file=sys.stderr)
+        print("{}")
+        return 0
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+def _redact_secrets(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            k_str = str(k)
+            if any(sub in k_str.lower() for sub in SECRET_KEY_SUBSTRS):
+                out[k_str] = "[REDACTED]"
+            else:
+                out[k_str] = _redact_secrets(v)
+        return out
+    if isinstance(obj, list):
+        return [_redact_secrets(item) for item in obj]
+    if isinstance(obj, str):
+        redacted = obj
+        for pat, repl in SECRET_VALUE_PATTERNS:
+            redacted = pat.sub(repl, redacted)
+        return redacted
+    return obj
+
+
+def append_trace(
+    home: Path,
+    event: dict[str, Any],
+    event_kind: str | None = None,
+    extra: dict[str, Any] | None = None,
+) -> Path:
+    sdir = state_dir_for(home)
+    sdir.mkdir(parents=True, exist_ok=True)
+    tfile = sdir / "traces.jsonl"
+
+    tool_call = event.get("toolCall") if isinstance(event.get("toolCall"), dict) else None
+    resolved_kind = event_kind or ("PostToolUse" if tool_call is not None else "Stop")
+
+    record: dict[str, Any] = {
+        "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "event": resolved_kind,
+    }
+    if event.get("conversationId") is not None:
+        record["conversationId"] = str(event["conversationId"])
+    if tool_call is not None:
+        if tool_call.get("id") is not None:
+            record["tool_call_id"] = str(tool_call["id"])
+        if tool_call.get("name") is not None:
+            record["tool_name"] = str(tool_call["name"])
+        if "args" in tool_call:
+            record["args"] = _redact_secrets(tool_call["args"])
+    if event.get("error") is not None:
+        record["error"] = _redact_secrets(event["error"])
+    if event.get("terminationReason") is not None:
+        record["terminationReason"] = str(event["terminationReason"])
+    if event.get("executionNum") is not None:
+        record["executionNum"] = event["executionNum"]
+    if event.get("latency_ms") is not None:
+        record["latency_ms"] = event["latency_ms"]
+    if extra:
+        for k, v in extra.items():
+            if v is not None:
+                record[k] = _redact_secrets(v)
+
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    lock_path = sdir / ".traces.lock"
+    with open(lock_path, "w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            with open(tfile, "a", encoding="utf-8") as tf:
+                tf.write(line)
+                tf.flush()
+                os.fsync(tf.fileno())
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+    return tfile
+
+
+def cmd_hook_telemetry(home: Path, event_kind: str | None = None) -> int:
+    if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
+        print("{}")
+        return 0
+    event = _read_hook_stdin()
+    if event:
+        append_trace(home, event, event_kind=event_kind)
+    print("{}")
+    return 0
 
 
 def _resolve_contained_path(raw_path: str, allowed_roots: list[Path]) -> tuple[Path | None, str | None]:
@@ -1044,6 +1483,21 @@ def validate_packet(
                         )
 
     if resolved_type == "TaskRequest":
+        if "budget" in data and data["budget"] is not None:
+            budget = data["budget"]
+            if not isinstance(budget, dict):
+                errors.append("[TaskRequest] budget must be an object")
+            else:
+                for bfield in BUDGET_INT_FIELDS:
+                    if bfield in budget and budget[bfield] is not None:
+                        bval = budget[bfield]
+                        if not isinstance(bval, int) or isinstance(bval, bool) or bval <= 0:
+                            errors.append(f"[TaskRequest] budget.{bfield} must be a positive int")
+                for bfield in BUDGET_FLOAT_FIELDS:
+                    if bfield in budget and budget[bfield] is not None:
+                        bval = budget[bfield]
+                        if not isinstance(bval, (int, float)) or isinstance(bval, bool) or bval <= 0:
+                            errors.append(f"[TaskRequest] budget.{bfield} must be a positive number")
         if "cache_cohort" in data and data["cache_cohort"] is not None:
             if not isinstance(data["cache_cohort"], str) or data["cache_cohort"] not in CACHE_COHORTS:
                 errors.append(
@@ -1080,6 +1534,13 @@ def validate_packet(
                                 f"[TaskRequest] shared_prefix_ref sha256 mismatch for {ref_path_str}: "
                                 f"expected {ref_sha}, got {actual_sha}"
                             )
+
+    if resolved_type in ("ReturnPacket", "EscalationPacket"):
+        if "stop_reason" in data and data["stop_reason"] is not None:
+            if not isinstance(data["stop_reason"], str) or data["stop_reason"] not in STOP_REASONS:
+                errors.append(
+                    f"[{resolved_type}] invalid stop_reason={data['stop_reason']!r}; allowed={sorted(STOP_REASONS)}"
+                )
 
     if resolved_type in ("ReturnPacket", "ReviewVerdict"):
         if "cache_cohort" in data and data["cache_cohort"] is not None:
@@ -1191,6 +1652,13 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
         payload["cached_read_tokens"] = read_tok
         payload["cache_write_tokens"] = write_tok
         payload["cache_hit_rate"] = round(read_tok / in_tok, 4) if in_tok > 0 else None
+    for s_field in ("run_id", "trace_id", "prompt_sha256", "tool_schema_sha256", "stop_reason"):
+        if record.get(s_field) is not None:
+            payload[s_field] = str(record[s_field])
+    if record.get("output_tokens") is not None:
+        payload["output_tokens"] = int(record["output_tokens"])
+    if record.get("cost_usd") is not None:
+        payload["cost_usd"] = float(record["cost_usd"])
     line = json.dumps(payload, ensure_ascii=False) + "\n"
     lock_path = sdir / ".benchmarks.lock"
     with open(lock_path, "w", encoding="utf-8") as lf:
@@ -1229,7 +1697,17 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                 errors.append(f"[{name}] retired duplicate file still exists: {retired}")
 
         roles_dir: Path = spec["roles_dir"]
-        for expected in ("orchestrator.md", "implementer.md", "reviewer.md", "scout.md", "CONTRACTS.md", "ROUTING.md"):
+        expected_roles = [
+            "orchestrator.md",
+            "implementer.md",
+            "reviewer.md",
+            "scout.md",
+            "CONTRACTS.md",
+            "ROUTING.md",
+        ]
+        if (CORE_DIR / "MEMORY.md").is_file():
+            expected_roles.append("MEMORY.md")
+        for expected in expected_roles:
             if not (roles_dir / expected).is_file():
                 errors.append(f"[{name}] missing managed role/protocol file: {roles_dir / expected}")
 
@@ -1237,8 +1715,30 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
         try:
             hdata = load_json_file(hooks_file)
             if spec["hooks_kind"] == "antigravity":
-                if ANTIGRAVITY_HOOK_KEY not in hdata:
-                    errors.append(f"[{name}] missing {ANTIGRAVITY_HOOK_KEY} hook in {hooks_file}")
+                for hkey in (
+                    ANTIGRAVITY_HOOK_KEY,
+                    ANTIGRAVITY_GUARD_KEY,
+                    ANTIGRAVITY_BUDGET_KEY,
+                    ANTIGRAVITY_TELEMETRY_KEY,
+                ):
+                    if hkey not in hdata:
+                        errors.append(f"[{name}] missing {hkey} hook in {hooks_file}")
+                guard_cfg = hdata.get(ANTIGRAVITY_GUARD_KEY, {})
+                if isinstance(guard_cfg, dict) and "PreToolUse" in guard_cfg:
+                    pre_list = guard_cfg.get("PreToolUse", [])
+                    if not isinstance(pre_list, list) or not any(
+                        isinstance(g, dict) and "matcher" in g and isinstance(g.get("hooks"), list)
+                        for g in pre_list
+                    ):
+                        errors.append(f"[{name}] {ANTIGRAVITY_GUARD_KEY}.PreToolUse must use grouped matcher/hooks schema")
+                tel_cfg = hdata.get(ANTIGRAVITY_TELEMETRY_KEY, {})
+                if isinstance(tel_cfg, dict) and "PostToolUse" in tel_cfg:
+                    post_list = tel_cfg.get("PostToolUse", [])
+                    if not isinstance(post_list, list) or not any(
+                        isinstance(g, dict) and "matcher" in g and isinstance(g.get("hooks"), list)
+                        for g in post_list
+                    ):
+                        errors.append(f"[{name}] {ANTIGRAVITY_TELEMETRY_KEY}.PostToolUse must use grouped matcher/hooks schema")
             else:
                 ss = hdata.get("hooks", {}).get("SessionStart", [])
                 found = any(
@@ -1345,6 +1845,13 @@ def main(argv: list[str] | None = None) -> int:
     p_validate.add_argument("--input-tokens", type=int, default=None)
     p_validate.add_argument("--cached-read-tokens", type=int, default=None)
     p_validate.add_argument("--cache-write-tokens", type=int, default=None)
+    p_validate.add_argument("--run-id", default=None)
+    p_validate.add_argument("--trace-id", default=None)
+    p_validate.add_argument("--prompt-sha256", default=None)
+    p_validate.add_argument("--tool-schema-sha256", default=None)
+    p_validate.add_argument("--stop-reason", choices=sorted(STOP_REASONS), default=None)
+    p_validate.add_argument("--output-tokens", type=int, default=None)
+    p_validate.add_argument("--cost-usd", type=float, default=None)
 
     p_freeze = sub.add_parser("freeze-prefix", help="Freeze deterministic XML shared_prefix_ref snapshot")
     p_freeze.add_argument("--output", required=True, help="Output XML file path")
@@ -1369,6 +1876,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Minimum seconds between background syncs",
     )
     p_hook.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+
+    p_guard = sub.add_parser("hook-guard", help="Antigravity PreToolUse guardrail hook")
+    add_home(p_guard)
+
+    p_budget = sub.add_parser("hook-budget", help="Antigravity PreInvocation/Stop loop-budget hook")
+    add_home(p_budget)
+    p_budget.add_argument("--event", choices=("PreInvocation", "Stop"), default=None)
+    p_budget.add_argument("--max-iterations", type=int, default=None)
+
+    p_telemetry = sub.add_parser("hook-telemetry", help="Antigravity PostToolUse/Stop redacted trace hook")
+    add_home(p_telemetry)
+    p_telemetry.add_argument("--event", choices=("PostToolUse", "Stop"), default=None)
 
     args = parser.parse_args(argv)
     home = Path(args.home).expanduser().resolve() if hasattr(args, "home") else Path.home().resolve()
@@ -1425,6 +1944,13 @@ def main(argv: list[str] | None = None) -> int:
                     "input_tokens": in_tok,
                     "cached_read_tokens": read_tok,
                     "cache_write_tokens": write_tok,
+                    "run_id": args.run_id if args.run_id is not None else data.get("run_id"),
+                    "trace_id": args.trace_id if args.trace_id is not None else data.get("trace_id"),
+                    "prompt_sha256": args.prompt_sha256 if args.prompt_sha256 is not None else data.get("prompt_sha256"),
+                    "tool_schema_sha256": args.tool_schema_sha256 if args.tool_schema_sha256 is not None else data.get("tool_schema_sha256"),
+                    "stop_reason": args.stop_reason if args.stop_reason is not None else data.get("stop_reason"),
+                    "output_tokens": args.output_tokens if args.output_tokens is not None else data.get("output_tokens"),
+                    "cost_usd": args.cost_usd if args.cost_usd is not None else data.get("cost_usd"),
                 },
             )
         if not ok:
@@ -1448,6 +1974,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "hook-sync":
         return cmd_hook_sync(home, emit_json=args.emit_json, ttl=args.ttl, worker=args.worker)
+    if args.command == "hook-guard":
+        return cmd_hook_guard(home)
+    if args.command == "hook-budget":
+        return cmd_hook_budget(home, event_kind=args.event, max_iterations=args.max_iterations)
+    if args.command == "hook-telemetry":
+        return cmd_hook_telemetry(home, event_kind=args.event)
     if args.command == "install":
         cmd_backup(home)
         if not args.skip_upstream:

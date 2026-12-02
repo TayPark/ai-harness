@@ -34,10 +34,12 @@ Read only the slice of data needed unless full contents are required for correct
 - Automatically disable `caveman` for structured JSON envelopes (`CONTRACTS.md`), formal reports, and `RESPONSE.md` tables so required structure is never stripped.
 - Apply `anti-slop` standards to all drafted prose and `ponytail` discipline (smallest complete change) to all code changes.
 
-## Multi-Agent Entry Pointer
+## On-Demand Reference Pointers
 
-For single-file, low-risk, authorized tasks, execute directly without multi-agent overhead. When delegating or orchestrating multiple roles, load the on-demand role and protocol files from `{{HOST_ROLES_DIR}}/`:
+For single-file, low-risk, authorized tasks, execute directly without multi-agent overhead. Load on-demand reference files from `{{HOST_ROLES_DIR}}/` only when relevant:
 
+- Language toolchains & package managers (env setup, scaffolding, runners): `{{HOST_ROLES_DIR}}/TOOLCHAIN.md`
 - Protocol and JSON envelopes: `{{HOST_ROLES_DIR}}/CONTRACTS.md`
-- HITL gates and empirical routing: `{{HOST_ROLES_DIR}}/ROUTING.md`
+- HITL gates, architecture selection tree, and empirical routing: `{{HOST_ROLES_DIR}}/ROUTING.md`
+- 4-tier memory policy (session state, exact facts, semantic TTL, artifacts): `{{HOST_ROLES_DIR}}/MEMORY.md`
 - Role contracts: `orchestrator.md`, `implementer.md`, `reviewer.md`, `scout.md`

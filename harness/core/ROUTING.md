@@ -22,6 +22,20 @@ Treat model-to-role assignments as provisional defaults and adjust them using me
 
 - **Model Floor**: Never downgrade subagents to Gemini 3.8 Flash.
 
+## Architecture Selection Tree
+
+Choose the lowest-coordination execution pattern that solves the task:
+
+| Condition | Pattern | When to Use |
+| --- | --- | --- |
+| Single-file or bounded low-risk edit | Single-agent direct | Task completes in one context without independent verification or parallel reads. |
+| Ordered multi-stage dependencies | Sequential subagents | Stage N output defines the contract or `write_scope` for stage N+1 (for example Plan -> Implement -> Review). |
+| Independent reads or disjoint file slices | Parallel subagents | Read-only scouts or disjoint file edits run concurrently and merge into one coordinator. |
+| Cross-role peer handoffs on a shared board | `swarm` | Named roles coordinate peer-to-peer with exclusive `write_scope` boundaries and live handoffs. |
+| Deterministic fan-out or scripted stage pipeline | `run_workflow` graph | Orchestration logic is programmatic (many homogeneous shards, repeatable pipelines, or deterministic aggregation). |
+
+- **When to skip graphs**: Skip `run_workflow` and multi-agent graphs when a single agent or 2-3 direct subagent calls finish the task. Graphs add state, schema, and debugging overhead that pays off only when programmatic branching, sharding, or aggregation is required.
+
 ## Cache-Cohort Partitioning and Routing Policy
 
 - Default 2-Pool Split: Group read-only exploration/planning (`ro`: Planner, Architect, Scout) separately from mutating execution (`rw`: Implementers) to prevent tool bloat and attention dilution.
@@ -37,10 +51,15 @@ Record empirical multi-agent observations outside the repository at `~/.local/st
 ```json
 {
   "ts": "2026-11-27T14:30:00+09:00",
+  "run_id": "run-20261127-01",
+  "trace_id": "conv-abc123",
   "role": "orchestrator | implementer | reviewer | scout",
   "model": "model-identifier",
   "host": "antigravity | claude | codex",
   "task_type": "plan | implement | review | explore",
+  "prompt_sha256": "<64-hex>",
+  "tool_schema_sha256": "<64-hex>",
+  "stop_reason": "completed | max_iterations | max_duration | max_tokens | max_cost | two_strike_halt | scope_violation | consent_required | env_blocked",
   "hitl_turns": 1,
   "schema_valid": true,
   "scope_violations": 0,
@@ -49,10 +68,12 @@ Record empirical multi-agent observations outside the repository at `~/.local/st
   "latency_s": 18.4,
   "cache_cohort": "ro | rw | verify | none",
   "input_tokens": 45000,
+  "output_tokens": 1800,
   "cached_read_tokens": 40500,
   "cache_write_tokens": 4500,
-  "cache_hit_rate": 0.9
+  "cache_hit_rate": 0.9,
+  "cost_usd": 0.084
 }
 ```
 
-Use `python3 harness/scripts/harness.py validate-packet <file> --log-benchmark --home ~` to validate packets and append benchmark records automatically rather than relying on manual self-reporting.
+Use `python3 harness/scripts/harness.py validate-packet <file> --log-benchmark --home ~` to validate packets and append benchmark records automatically rather than relying on manual self-reporting. Omit optional trace, token, or cost fields when unobserved instead of fabricating values. Redacted tool-call traces are appended separately to `~/.local/state/ai-harness/traces.jsonl` by `hook-telemetry`.

@@ -569,6 +569,440 @@ class HarnessLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(proc3.returncode, 0, proc3.stderr)
 
+    def test_antigravity_hook_schemas_and_doctor_validation(self) -> None:
+        harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
+        hooks_path = self.home / ".gemini" / "config" / "hooks.json"
+        hdata = json.loads(hooks_path.read_text(encoding="utf-8"))
+
+        # Existing user hooks preserved + all 4 managed keys registered
+        for key in (
+            "moshi-hook",
+            "orca-status",
+            harness.ANTIGRAVITY_HOOK_KEY,
+            harness.ANTIGRAVITY_GUARD_KEY,
+            harness.ANTIGRAVITY_BUDGET_KEY,
+            harness.ANTIGRAVITY_TELEMETRY_KEY,
+        ):
+            self.assertIn(key, hdata)
+
+        # Flat handler lists: SessionStart, PreInvocation, Stop
+        sync_ss = hdata[harness.ANTIGRAVITY_HOOK_KEY]["SessionStart"]
+        self.assertIsInstance(sync_ss, list)
+        self.assertEqual(sync_ss[0]["type"], "command")
+        self.assertNotIn("matcher", sync_ss[0])
+
+        budget_pre = hdata[harness.ANTIGRAVITY_BUDGET_KEY]["PreInvocation"]
+        budget_stop = hdata[harness.ANTIGRAVITY_BUDGET_KEY]["Stop"]
+        self.assertEqual(budget_pre[0]["type"], "command")
+        self.assertEqual(budget_stop[0]["type"], "command")
+        self.assertNotIn("matcher", budget_pre[0])
+        self.assertNotIn("matcher", budget_stop[0])
+
+        tel_stop = hdata[harness.ANTIGRAVITY_TELEMETRY_KEY]["Stop"]
+        self.assertEqual(tel_stop[0]["type"], "command")
+        self.assertNotIn("matcher", tel_stop[0])
+
+        # Grouped matcher/hooks schema: PreToolUse, PostToolUse
+        guard_pre = hdata[harness.ANTIGRAVITY_GUARD_KEY]["PreToolUse"]
+        self.assertEqual(guard_pre[0]["matcher"], ".*")
+        self.assertEqual(guard_pre[0]["hooks"][0]["type"], "command")
+        self.assertIn("hook-guard", guard_pre[0]["hooks"][0]["command"])
+
+        tel_post = hdata[harness.ANTIGRAVITY_TELEMETRY_KEY]["PostToolUse"]
+        self.assertEqual(tel_post[0]["matcher"], ".*")
+        self.assertEqual(tel_post[0]["hooks"][0]["type"], "command")
+        self.assertIn("hook-telemetry", tel_post[0]["hooks"][0]["command"])
+
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+
+        # Corrupting PreToolUse to flat schema fails doctor
+        hdata[harness.ANTIGRAVITY_GUARD_KEY]["PreToolUse"] = [{"type": "command", "command": "echo bad"}]
+        hooks_path.write_text(json.dumps(hdata), encoding="utf-8")
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
+
+    def test_hook_guard_decisions_modes_and_escape_hatch(self) -> None:
+        # Safe read / command -> allow
+        self.assertEqual(
+            harness.evaluate_pre_tool_use({"toolCall": {"name": "read_file", "args": {"Path": "/repo/src/app.py"}}})["decision"],
+            "allow",
+        )
+        self.assertEqual(
+            harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"CommandLine": "pytest -q"}}})["decision"],
+            "allow",
+        )
+
+        # Secret paths -> deny
+        for secret_event in (
+            {"toolCall": {"name": "read_file", "args": {"Path": "/repo/.env"}}},
+            {"toolCall": {"name": "read_file", "args": {"Path": "/repo/.env.production"}}},
+            {"toolCall": {"name": "read_file", "args": {"Path": "/workspace/.ssh/id_rsa"}}},
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "cat /keys/prod.pem"}}},
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "cat server.key"}}},
+        ):
+            res = harness.evaluate_pre_tool_use(secret_event)
+            self.assertEqual(res["decision"], "deny", f"expected deny for {secret_event}")
+            self.assertIn("reason", res)
+
+        # Banned gemini-3.8-flash model override -> deny
+        for model_event in (
+            {"toolCall": {"name": "swarm", "args": {"model": "gemini-3.8-flash-tiered"}}},
+            {"toolCall": {"name": "run_command", "args": {"CommandLine": "agy --model gemini-3.8-flash"}}},
+            {"modelName": "gemini-3.8-flash-preview", "toolCall": {"name": "read_file", "args": {"Path": "README.md"}}},
+        ):
+            res = harness.evaluate_pre_tool_use(model_event)
+            self.assertEqual(res["decision"], "deny", f"expected deny for {model_event}")
+
+        # Destructive FS/Git, DB DDL/DML, and infra mutations -> force_ask
+        for cmd in (
+            "rm -rf /tmp/build",
+            "git push origin main",
+            "git reset --hard HEAD~1",
+            "git branch -D feature/old",
+            "gh pr merge 42",
+            "psql -c 'DROP TABLE users;'",
+            "psql -c 'TRUNCATE orders;'",
+            "psql -c 'ALTER TABLE users ADD COLUMN x int;'",
+            "psql -c 'DELETE FROM sessions;'",
+            "kubectl apply -f deploy.yaml",
+            "terraform apply -auto-approve",
+            "terraform destroy",
+            "aws s3 rm s3://bucket/key",
+            "gcloud compute instances delete vm-1",
+        ):
+            res = harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}})
+            self.assertEqual(res["decision"], "force_ask", f"expected force_ask for {cmd!r}, got {res}")
+
+        # CLI subprocess: default (audit) vs enforce vs AI_HARNESS_NO_HOOKS=1
+        deny_payload = json.dumps(
+            {
+                "conversationId": "conv-audit",
+                "toolCall": {
+                    "id": "toolu_guard_1",
+                    "name": "read_file",
+                    "args": {"Path": "/repo/.env", "api_key": "sk-1234567890abcdef1234"},
+                },
+            }
+        )
+        env_default = {k: v for k, v in os.environ.items() if k not in ("AI_HARNESS_HOOK_MODE", "AI_HARNESS_NO_HOOKS")}
+        proc_default = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
+            input=deny_payload,
+            env=env_default,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_default.stdout)["decision"], "allow")
+        tfile = harness.state_dir_for(self.home) / "traces.jsonl"
+        audit_rec = json.loads(tfile.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(audit_rec["event"], "PreToolUseAudit")
+        self.assertEqual(audit_rec["would_decide"], "deny")
+        self.assertEqual(audit_rec["args"]["api_key"], "[REDACTED]")
+
+        env_enforce = env_default.copy()
+        env_enforce["AI_HARNESS_HOOK_MODE"] = "enforce"
+        proc_enforce = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
+            input=deny_payload,
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_enforce.stdout)["decision"], "deny")
+
+        env_off = env_enforce.copy()
+        env_off["AI_HARNESS_NO_HOOKS"] = "1"
+        proc_off = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
+            input=deny_payload,
+            env=env_off,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_off.stdout)["decision"], "allow")
+
+    def test_hook_budget_and_stateful_run_checks(self) -> None:
+        # PreInvocation under limit -> {}
+        proc_ok = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-budget", "--event", "PreInvocation", "--max-iterations", "5", "--home", str(self.home)],
+            input=json.dumps({"invocationNum": 5, "conversationId": "conv-1"}),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_ok.stdout), {})
+
+        # PreInvocation over limit -> terminate + injectSteps errorMessage
+        proc_term = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-budget", "--event", "PreInvocation", "--max-iterations", "5", "--home", str(self.home)],
+            input=json.dumps({"invocationNum": 6, "conversationId": "conv-1"}),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        out = json.loads(proc_term.stdout)
+        self.assertEqual(out["terminationBehavior"], "terminate")
+        self.assertIn("injectSteps", out)
+        self.assertIn("errorMessage", out["injectSteps"][0])
+        self.assertIn("max_iterations", out["injectSteps"][0]["errorMessage"]["userMessage"])
+
+        # Stop event records budget state
+        proc_stop = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-budget", "--event", "Stop", "--home", str(self.home)],
+            input=json.dumps({"conversationId": "conv-1", "executionNum": 2, "terminationReason": "NO_TOOL_CALL"}),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_stop.stdout), {})
+        state_data = json.loads((harness.state_dir_for(self.home) / "budget-state.json").read_text(encoding="utf-8"))
+        self.assertEqual(state_data["conv-1"]["terminationReason"], "NO_TOOL_CALL")
+
+        # Stateful 2-strike and budget verification against .work/handoffs/<run_id>/.state.json
+        st_path = harness.run_state_path(self.home / "repo", "run-42")
+        budget = {"max_iterations": 10, "max_duration_s": 60, "max_tokens": 5000, "max_cost_usd": 1.5}
+        harness.update_run_budget_state(st_path, {"consecutive_failures": 1, "iterations": 3, "elapsed_s": 10, "tokens_used": 1000, "cost_usd": 0.2})
+        ok, reason, _ = harness.check_run_budget_state(st_path, budget=budget)
+        self.assertTrue(ok)
+        self.assertIsNone(reason)
+
+        harness.update_run_budget_state(st_path, {"consecutive_failures": 2})
+        ok, reason, _ = harness.check_run_budget_state(st_path, budget=budget)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "two_strike_halt")
+
+        harness.update_run_budget_state(st_path, {"consecutive_failures": 0, "tokens_used": 6000})
+        ok, reason, _ = harness.check_run_budget_state(st_path, budget=budget)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "max_tokens")
+
+    def test_hook_telemetry_redaction_and_jsonl_append(self) -> None:
+        post_event = {
+            "conversationId": "conv-99",
+            "toolCall": {
+                "id": "toolu_01",
+                "name": "run_command",
+                "args": {
+                    "CommandLine": "curl -H 'Authorization: Bearer secret_tok_12345' https://api.example.com",
+                    "api_key": "sk-1234567890abcdef1234",
+                    "note": "API_KEY=topsecretvalue AKIA1234567890ABCDEF",
+                },
+            },
+            "error": "failed with sk-abcdef1234567890",
+        }
+        proc_post = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-telemetry", "--event", "PostToolUse", "--home", str(self.home)],
+            input=json.dumps(post_event),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_post.stdout), {})
+
+        stop_event = {
+            "conversationId": "conv-99",
+            "executionNum": 1,
+            "terminationReason": "NO_TOOL_CALL",
+        }
+        proc_stop = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-telemetry", "--event", "Stop", "--home", str(self.home)],
+            input=json.dumps(stop_event),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_stop.stdout), {})
+
+        tfile = harness.state_dir_for(self.home) / "traces.jsonl"
+        lines = tfile.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        rec1 = json.loads(lines[0])
+        self.assertEqual(rec1["conversationId"], "conv-99")
+        self.assertEqual(rec1["tool_call_id"], "toolu_01")
+        self.assertEqual(rec1["tool_name"], "run_command")
+        self.assertEqual(rec1["args"]["api_key"], "[REDACTED]")
+        self.assertNotIn("secret_tok_12345", rec1["args"]["CommandLine"])
+        self.assertNotIn("topsecretvalue", rec1["args"]["note"])
+        self.assertNotIn("AKIA1234567890ABCDEF", rec1["args"]["note"])
+        self.assertNotIn("sk-abcdef1234567890", rec1["error"])
+
+        rec2 = json.loads(lines[1])
+        self.assertEqual(rec2["event"], "Stop")
+        self.assertEqual(rec2["terminationReason"], "NO_TOOL_CALL")
+
+    def test_validate_packet_budget_stop_reason_and_section12_benchmark(self) -> None:
+        ws = self.home / "pkt_v2"
+        ws.mkdir(parents=True)
+
+        # Valid TaskRequest with budget
+        treq = ws / "req.json"
+        treq.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-30",
+                    "role": "implementer",
+                    "base_sha": "abc123",
+                    "consent_ref": "c1",
+                    "objective": "Run bounded loop",
+                    "write_scope": ["src/a.py"],
+                    "verification_commands": ["pytest"],
+                    "budget": {"max_iterations": 12, "max_duration_s": 300, "max_tokens": 50000, "max_cost_usd": 2.5},
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok, errs, _ = harness.validate_packet(treq)
+        self.assertTrue(ok, errs)
+
+        # Invalid budget (bool / non-positive) fails
+        bad_req = ws / "bad_req.json"
+        bad_req.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-31",
+                    "role": "implementer",
+                    "base_sha": "abc123",
+                    "consent_ref": "c1",
+                    "objective": "Bad budget",
+                    "write_scope": ["src/a.py"],
+                    "verification_commands": ["pytest"],
+                    "budget": {"max_iterations": True, "max_cost_usd": -1.0},
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok, errs, _ = harness.validate_packet(bad_req)
+        self.assertFalse(ok)
+        self.assertTrue(any("budget.max_iterations" in e for e in errs))
+        self.assertTrue(any("budget.max_cost_usd" in e for e in errs))
+
+        # ReturnPacket and EscalationPacket stop_reason validation
+        ret = ws / "ret.json"
+        ret.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-30",
+                    "role": "implementer",
+                    "model_used": "gemini-4-hydrogen-medium",
+                    "status": "complete",
+                    "target_revision": "rev2",
+                    "summary": "Done",
+                    "changed_files": ["src/a.py"],
+                    "evidence": ["pytest -> ok"],
+                    "stop_reason": "completed",
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok, errs, _ = harness.validate_packet(ret)
+        self.assertTrue(ok, errs)
+
+        esc_bad = ws / "esc_bad.json"
+        esc_bad.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-30",
+                    "failure_type": "logic_fail",
+                    "attempts_made": 2,
+                    "uncommitted_state": "preserved",
+                    "error_trace_excerpt": "err",
+                    "root_cause_hypothesis": "hyp",
+                    "decision_needed": "dec",
+                    "stop_reason": "bogus_reason",
+                }
+            ),
+            encoding="utf-8",
+        )
+        ok, errs, _ = harness.validate_packet(esc_bad)
+        self.assertFalse(ok)
+        self.assertTrue(any("stop_reason" in e for e in errs))
+
+        # §12 benchmark fields via CLI (observed recorded, unobserved omitted)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(HARNESS_SCRIPT),
+                "validate-packet",
+                str(ret),
+                "--log-benchmark",
+                "--home",
+                str(self.home),
+                "--run-id",
+                "run-100",
+                "--trace-id",
+                "trace-abc",
+                "--prompt-sha256",
+                "a" * 64,
+                "--tool-schema-sha256",
+                "b" * 64,
+                "--output-tokens",
+                "420",
+                "--cost-usd",
+                "0.031",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("PASS", proc.stdout)
+        bfile = harness.state_dir_for(self.home) / "benchmarks.jsonl"
+        rec = json.loads(bfile.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(rec["run_id"], "run-100")
+        self.assertEqual(rec["trace_id"], "trace-abc")
+        self.assertEqual(rec["prompt_sha256"], "a" * 64)
+        self.assertEqual(rec["tool_schema_sha256"], "b" * 64)
+        self.assertEqual(rec["stop_reason"], "completed")
+        self.assertEqual(rec["output_tokens"], 420)
+        self.assertAlmostEqual(rec["cost_usd"], 0.031)
+
+        # Unobserved §12 fields must be omitted (not fabricated)
+        harness.append_benchmark(self.home, {"role": "scout"})
+        rec_min = json.loads(bfile.read_text(encoding="utf-8").splitlines()[-1])
+        for omitted in ("run_id", "trace_id", "prompt_sha256", "tool_schema_sha256", "stop_reason", "output_tokens", "cost_usd"):
+            self.assertNotIn(omitted, rec_min)
+
+    def test_memory_md_sync_and_compiled_gemini_agents_size_cap(self) -> None:
+        # Sync and verify compiled Gemini AGENTS.md stays <= 14000 bytes
+        harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
+        compiled_gemini = self.home / ".gemini" / "config" / "AGENTS.md"
+        size_bytes = len(compiled_gemini.read_bytes())
+        self.assertLessEqual(size_bytes, 14000, f"compiled Gemini AGENTS.md ({size_bytes} B) exceeds 14000 B cap")
+
+        # Verify MEMORY.md sync when present in CORE_DIR
+        if (harness.CORE_DIR / "MEMORY.md").is_file():
+            self.assertTrue((self.home / ".gemini" / "config" / "roles" / "MEMORY.md").is_file())
+            self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+        else:
+            fake_core = self.home / "fake_core"
+            fake_core.mkdir(parents=True)
+            for md in harness.CORE_DIR.glob("*.md"):
+                (fake_core / md.name).write_text(md.read_text(encoding="utf-8"), encoding="utf-8")
+            (fake_core / "MEMORY.md").write_text("# Memory Policy\nTier 1-4.\n", encoding="utf-8")
+            orig_core = harness.CORE_DIR
+            try:
+                harness.CORE_DIR = fake_core
+                harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
+                self.assertTrue((self.home / ".gemini" / "config" / "roles" / "MEMORY.md").is_file())
+                self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+                (self.home / ".gemini" / "config" / "roles" / "MEMORY.md").unlink()
+                self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
+            finally:
+                harness.CORE_DIR = orig_core
+
 
 if __name__ == "__main__":
     unittest.main()
