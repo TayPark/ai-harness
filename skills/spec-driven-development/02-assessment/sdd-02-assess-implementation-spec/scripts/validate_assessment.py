@@ -117,6 +117,7 @@ def validate_approval_record(record,current_hashes,expected_scope,plan_ready,exe
         if record['scope']!=expected_scope or any(record[k]!=current_hashes[k] for k in ('spec_hash','plan_hash','input_hash')): errors.append('PENDING approval hash/scope mismatch')
         if any(record[k] is not None for k in ('approval_id','approver_role','decision_at','evidence_id','supersedes_approval_id','invalidation_reason')): errors.append('PENDING has decision-only fields')
     if status_value in ('APPROVED','DECLINED'):
+        if not plan_ready: errors.append(f'{status_value} requires Plan Gate READY')
         if record['scope']!=expected_scope or any(record[k]!=current_hashes[k] for k in ('spec_hash','plan_hash','input_hash')): errors.append('approval hash/scope mismatch')
         if not all(record[k] is not None for k in ('approval_id','approver_role','decision_at','evidence_id')): errors.append('decided approval fields missing')
         if record['approver_role']!='USER' or record['invalidation_reason'] is not None: errors.append('invalid decision metadata')
@@ -214,6 +215,9 @@ def validate_gate_report(report,workflow_record=None,source=None):
     evidence_id_list=[e['evidence_id'] for e in report['evidence']]
     evidence_ids=set(evidence_id_list)
     if len(evidence_ids)!=len(evidence_id_list): errors.append('duplicate evidence_id')
+    evidence_by_id={e['evidence_id']:e for e in report['evidence']}
+    check_id_list=[c['check_id'] for c in report['checklist']]
+    if len(set(check_id_list))!=len(check_id_list): errors.append('duplicate check_id')
     if any(not safe_relative_path(e['relative_path']) for e in report['evidence']): errors.append('evidence path must be safe and relative')
     for row in report['checklist']:
         if not set(row['evidence_ids'])<=evidence_ids: errors.append('checklist has dangling evidence ID')
@@ -222,13 +226,13 @@ def validate_gate_report(report,workflow_record=None,source=None):
     for row in report['findings']:
         if not set(row['evidence_ids'])<=evidence_ids: errors.append('finding has dangling evidence ID')
         if report['status'] in ('READY','PASS') and row['severity']=='CRITICAL' and row['disposition']=='OPEN': errors.append('open critical finding blocks READY/PASS')
+        if report['status']=='PASS' and report['gate_name'] in ('AGENT_EXECUTION','INDEPENDENT_VERIFICATION','RELEASE_READINESS') and row['severity']=='HIGH' and row['disposition']=='OPEN': errors.append('open high finding blocks PASS')
     for row in report['errors']:
         if not set(row['evidence_ids'])<=evidence_ids: errors.append('error has dangling evidence ID')
     for evidence in report['evidence']:
         if evidence['result']=='N_A_WITH_RATIONALE' and not any(evidence['evidence_id'] in c['evidence_ids'] and c['status']=='N_A_WITH_RATIONALE' and c['rationale'] for c in report['checklist']): errors.append('N/A evidence lacks a rationale checklist row')
     gate_name=report['gate_name']
     if gate_name=='RELEASE_READINESS' and report['status']=='PASS':
-        evidence_by_id={e['evidence_id']:e for e in report['evidence']}
         checks={c['check_id']:c for c in report['checklist']}
         for check_id in ('SECURITY','ROLLBACK','OPERATIONS'):
             row=checks.get(check_id)
@@ -262,14 +266,17 @@ def validate_gate_report(report,workflow_record=None,source=None):
             gate_state=gate_states.get(gate_name) if isinstance(gate_states,dict) else None
             gate_input=gate_state.get('input_hash') if isinstance(gate_state,dict) else None
             if gate_input is None or report['input_hash']!=gate_input: errors.append(f'{gate_name} input hash differs from its gate state')
-            if gate_name in ('INDEPENDENT_VERIFICATION','RELEASE_READINESS'):
+            is_not_required_release=gate_name=='RELEASE_READINESS' and report['status']=='NOT_REQUIRED'
+            if gate_name in ('INDEPENDENT_VERIFICATION','RELEASE_READINESS') and not is_not_required_release:
                 checkpoints=workflow_record.get('checkpoints')
-                freeze=next((cp for cp in checkpoints if isinstance(cp,dict) and cp.get('task_id')=='T-09' and cp.get('state')=='COMPLETE'),{}) if isinstance(checkpoints,list) else {}
+                complete_cps=[cp for cp in checkpoints if isinstance(cp,dict) and cp.get('state')=='COMPLETE' and isinstance(cp.get('artifact_hashes'),list) and cp.get('artifact_hashes')] if isinstance(checkpoints,list) else []
+                frozen_cps=[cp for cp in complete_cps if cp.get('resume_allowed') is False]
+                freeze=frozen_cps[-1] if frozen_cps else (complete_cps[-1] if complete_cps else {})
                 artifact_hashes=freeze.get('artifact_hashes')
-                if not isinstance(artifact_hashes,list) or report['input_hash'] not in artifact_hashes: errors.append(f'{gate_name} input hash is not bound to the T-09 frozen candidate')
+                if not isinstance(artifact_hashes,list) or report['input_hash'] not in artifact_hashes: errors.append(f'{gate_name} input hash is not bound to the frozen candidate')
                 peer='RELEASE_READINESS' if gate_name=='INDEPENDENT_VERIFICATION' else 'INDEPENDENT_VERIFICATION'
                 peer_state=gate_states.get(peer) if isinstance(gate_states,dict) else None
-                peer_hash=peer_state.get('input_hash') if isinstance(peer_state,dict) else None
+                peer_hash=peer_state.get('input_hash') if isinstance(peer_state,dict) and peer_state.get('status')!='NOT_REQUIRED' else None
                 if peer_hash is not None and peer_hash!=report['input_hash']: errors.append('Independent Verification and Release Readiness candidate hashes differ')
         if report['status']=='NOT_REQUIRED' and (report['gate_name']!='RELEASE_READINESS' or workflow_record['release_in_scope']): errors.append('NOT_REQUIRED only allowed for out-of-scope release')
         if report['gate_name']=='SPECIFICATION_ASSESSMENT':
@@ -278,8 +285,10 @@ def validate_gate_report(report,workflow_record=None,source=None):
             errors.append('gate requirement map mismatch')
         if report['gate_name']=='AGENT_EXECUTION' and report['status']=='PASS':
             if workflow_record['sandbox']['status']!='VERIFIED': errors.append('Execution PASS requires VERIFIED sandbox')
-            probe_ids={p['evidence_id'] for p in workflow_record['sandbox']['probes'] if p['attempted']}
+            probe_ids={p['evidence_id'] for p in workflow_record['sandbox']['probes'] if p['attempted'] and p.get('evidence_id')}
             if len(probe_ids)!=2 or not probe_ids<=evidence_ids: errors.append('Execution PASS requires both sandbox probe evidence rows')
+            elif any(evidence_by_id.get(eid,{}).get('result')!='PASS' for eid in probe_ids):
+                errors.append('Execution PASS requires PASS evidence for both sandbox probes')
     text=json.dumps(report,ensure_ascii=False)
     if re.search(r'/(?:Users|home)/',text): errors.append('privacy violation: absolute home path')
     return errors
@@ -371,6 +380,7 @@ def validate(report, source=None):
         if {'status','value','reason','evidence'}<=item.keys():
             if item['status']=='NOT_APPLICABLE': check(bool(item['reason']),'non-applicability reason missing')
             if item['status']=='SPECIFIED': check(bool(item['value']) and bool(item['evidence']),'specified contract lacks evidence')
+    check(report['input_hash']==report['input']['source_hash'],'input hash must equal source hash')
     if report['gate_name']=='PLAN_ASSESSMENT':
         check(report['plan_hash']==report['input_hash'],'plan hash must equal exact input hash')
         if source is not None:
@@ -405,7 +415,9 @@ def validate(report, source=None):
         if report['status']=='READY': check(report['reassessment']['preservation_verified'],'unverified preservation')
     if source is None: unverified.append('source provenance: source unavailable')
     else:
-        check(report['input']['source_hash']==hashlib.sha256(source.encode()).hexdigest(),'source hash mismatch')
+        source_digest=hashlib.sha256(source.encode('utf-8')).hexdigest()
+        check(report['input']['source_hash']==source_digest,'source hash mismatch')
+        check(report['input_hash']==source_digest,'input hash mismatch')
         check(bool(source.strip())==report['input']['source_usable'],'source usability mismatch')
     return dict(passed=['schema','arithmetic','gates','references','capabilities','caps'] if not errors else ['schema'],failed=errors,unverified=unverified)
 def main():
