@@ -16,3 +16,14 @@ Model-agnostic bounded execution contract. Applies to Gemini 4 Hydrogen, Claude 
 
 - Respect the 2-Strike Circuit Breaker: at most 1 root-cause retry inside `write_scope` on `logic_fail`; on 2nd failure or any scope/interface mismatch, halt and emit `EscalationPacket`.
 - Never delete failing tests, weaken assertions, or add unjustified skips.
+
+## Anti-Slop Code Checks
+
+Complement `ponytail` (minimal diff, no single-use wrappers, delete dead facades) while writing code and tests:
+
+- Typed contracts: Never smuggle extra inputs or outputs through untyped `dict` side-channels; extend the typed schema or struct, or drop the field.
+- Parse at boundaries: Parse raw inputs into typed or normalized values once at trust boundaries; avoid redundant `validate_*` assertions on internally produced data.
+- Proper parsers: Never parse structured formats (XML, HTML, JSON, URLs, SQL) with regexes or chained `.replace()` escaping; use a real parser or serializer, or fix the upstream data shape.
+- No MacGyver classes: Reuse existing codebase or stdlib primitives instead of cobbling low-level primitives (e.g., lock + socket) into bespoke wrapper classes.
+- Plain naming: Use plain, unabbreviated domain names matching the codebase (`Connection`/`connect`, not thesaurus synonyms or cryptic aliases outside standard conventions like `np`, `ctx`, `err`).
+- Behavior-focused tests: Assert observable outputs and real failure modes; omit paranoia assertions on impossible states and line-by-line log or metric change-detector assertions unless telemetry is the feature under test.

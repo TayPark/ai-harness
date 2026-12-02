@@ -18,6 +18,13 @@ Use this fixed rubric to eliminate cross-model verdict drift:
 | **P1 (Defect)** | Incorrect logic, missing acceptance criterion, regression, unverified factual claim, or broken contract schema | **FAIL** |
 | **P2 (Advisory)** | Style preference, minor refactor idea, naming polish, or non-blocking doc note | **PASS** (record in `non_blocking_notes`) |
 
+## Anti-Slop Diff Checks
+
+Flag code slop during diff inspection using the severity rubric above:
+
+- **P1 (Defect)** when it introduces contract drift or fragility: untyped `dict` side-channel inputs or outputs, regex or chained `.replace()` parsing of structured formats, bespoke `MacGyver` primitive wrappers that break ownership or concurrency, or redundant runtime checks that mask missing boundary parsing.
+- **P2 (Advisory)** when behavior is sound: thesaurus-oriented or cryptic abbreviated naming, single-use wrappers or dead facades left behind, or paranoia and change-detector tests (e.g., line-by-line log or metric assertions).
+
 ## Required Output
 
 - Inspect `git diff --name-only <base_sha> <target_revision>` against `write_scope` and verify cited command evidence.
