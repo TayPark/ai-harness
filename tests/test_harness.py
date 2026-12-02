@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SCRIPT = REPO_ROOT / "harness" / "scripts" / "harness.py"
@@ -568,6 +570,273 @@ class HarnessLifecycleTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc3.returncode, 0, proc3.stderr)
+
+    def test_backup_and_restore_preserves_preexisting_roles_files(self) -> None:
+        # H4: pre-existing regular file in roles/ must be backed up and restored byte-for-byte
+        roles_dir = self.home / ".codex" / "roles"
+        roles_dir.mkdir(parents=True, exist_ok=True)
+        existing_role = roles_dir / "reviewer.md"
+        orig_content = "# Custom user reviewer instructions\nDo not lose this.\n"
+        existing_role.write_text(orig_content, encoding="utf-8")
+        os.chmod(existing_role, 0o640)
+
+        bdir = harness.cmd_backup(self.home, quiet=True)
+        backed_up = bdir / "files" / ".codex" / "roles" / "reviewer.md"
+        self.assertTrue(backed_up.is_file())
+        self.assertEqual(stat.S_IMODE(backed_up.stat().st_mode), 0o600)
+
+        harness.cmd_sync(self.home, skip_hooks=True, quiet=True)
+        self.assertIn(harness.GENERATED_HEADER.strip(), existing_role.read_text(encoding="utf-8"))
+
+        harness.cmd_restore(self.home, "latest", quiet=True)
+        self.assertEqual(existing_role.read_text(encoding="utf-8"), orig_content)
+        self.assertEqual(stat.S_IMODE(existing_role.stat().st_mode), 0o640)
+        # Newly created managed role files that did not exist before are still removed
+        self.assertFalse((roles_dir / "scout.md").exists())
+
+    def test_return_packet_artifacts_validation_containment_and_base_dir(self) -> None:
+        # H3: enforce path/sha256 presence, types, containment, secret rejection, and --base-dir
+        ws = self.home / "art_ws"
+        pkt_dir = ws / ".work" / "handoffs" / "run1"
+        art_dir = pkt_dir / "artifacts"
+        art_dir.mkdir(parents=True)
+        art_file = art_dir / "diff.txt"
+        art_file.write_text("artifact payload\n", encoding="utf-8")
+        art_sha = harness.sha256_file(art_file)
+
+        outside_env = self.home / ".env"
+        outside_env.write_text("SECRET_TOKEN=supersecret\n", encoding="utf-8")
+        outside_env_sha = harness.sha256_file(outside_env)
+
+        def write_ret(name: str, artifacts: object) -> Path:
+            p = pkt_dir / f"{name}.json"
+            p.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0",
+                        "task_id": "T-30",
+                        "role": "implementer",
+                        "model_used": "gemini-4-hydrogen-medium",
+                        "status": "complete",
+                        "target_revision": "abc123",
+                        "summary": "Done",
+                        "changed_files": [],
+                        "evidence": ["ok"],
+                        "artifacts": artifacts,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return p
+
+        # Repo-relative artifact path resolved via base_dir passes
+        ok, errs, _ = harness.validate_packet(
+            write_ret("valid_rel", [{"path": ".work/handoffs/run1/artifacts/diff.txt", "sha256": art_sha}]),
+            base_dir=ws,
+        )
+        self.assertTrue(ok, errs)
+
+        # Missing sha256 fails
+        ok, errs, _ = harness.validate_packet(write_ret("no_sha", [{"path": "artifacts/diff.txt"}]), base_dir=ws)
+        self.assertFalse(ok)
+        self.assertTrue(any("sha256" in e for e in errs))
+
+        # Missing path fails
+        ok, errs, _ = harness.validate_packet(write_ret("no_path", [{"sha256": art_sha}]), base_dir=ws)
+        self.assertFalse(ok)
+        self.assertTrue(any(".path" in e for e in errs))
+
+        # Non-string path fails cleanly without TypeError
+        ok, errs, _ = harness.validate_packet(write_ret("int_path", [{"path": 123, "sha256": art_sha}]), base_dir=ws)
+        self.assertFalse(ok)
+        self.assertTrue(any(".path" in e for e in errs))
+
+        # Non-list artifacts fails cleanly
+        ok, errs, _ = harness.validate_packet(write_ret("bad_list", "not-a-list"), base_dir=ws)
+        self.assertFalse(ok)
+        self.assertTrue(any("artifacts must be a list" in e for e in errs))
+
+        # Secret .env path is rejected without leaking its actual SHA-256
+        ok, errs, _ = harness.validate_packet(
+            write_ret("secret_env", [{"path": str(outside_env), "sha256": "0" * 64}]),
+            base_dir=ws,
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("secret path rejected" in e for e in errs))
+        self.assertFalse(any(outside_env_sha in e for e in errs))
+
+        # Path traversal is rejected
+        ok, errs, _ = harness.validate_packet(
+            write_ret("traversal", [{"path": "../../../../.env", "sha256": "0" * 64}]),
+            base_dir=ws,
+        )
+        self.assertFalse(ok)
+        self.assertTrue(any("path traversal" in e for e in errs))
+
+    def test_write_scope_dotfiles_and_non_ascii_git_paths(self) -> None:
+        # H7: dotfile normalization must not strip leading '.' from '.github' or '.gitignore'
+        self.assertFalse(harness._matches_write_scope(".github/workflows/eval-gates.yml", ["github/workflows/eval-gates.yml"]))
+        self.assertFalse(harness._matches_write_scope(".github/workflows/eval-gates.yml", ["github/"]))
+        self.assertFalse(harness._matches_write_scope("github/workflows/eval-gates.yml", [".github/workflows/eval-gates.yml"]))
+        self.assertFalse(harness._matches_write_scope(".gitignore", ["gitignore"]))
+        self.assertTrue(harness._matches_write_scope(".github/workflows/eval-gates.yml", [".github/"]))
+        self.assertTrue(harness._matches_write_scope(".github/workflows/eval-gates.yml", ["./.github/workflows/eval-gates.yml"]))
+        self.assertTrue(harness._matches_write_scope(".gitignore", ["./.gitignore"]))
+
+        # H7: check_scope must handle non-ASCII paths without git octal quoting failures
+        repo = self.home / "unicode_repo"
+        (repo / "docs").mkdir(parents=True)
+        (repo / "docs" / "한글.md").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+        base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+        req_file = self.home / "unicode_req.json"
+        req_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-31",
+                    "role": "implementer",
+                    "base_sha": base_sha,
+                    "consent_ref": "c-u1",
+                    "objective": "Update Korean doc",
+                    "write_scope": ["docs/한글.md"],
+                    "verification_commands": ["true"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        (repo / "docs" / "한글.md").write_text("v2\n", encoding="utf-8")
+        ok, errs, info = harness.check_scope(req_file, repo)
+        self.assertTrue(ok, errs)
+        self.assertEqual(info["changed_files"], ["docs/한글.md"])
+
+        (repo / "docs" / "밖파일.md").write_text("untracked\n", encoding="utf-8")
+        ok, errs, info = harness.check_scope(req_file, repo)
+        self.assertFalse(ok)
+        self.assertIn("docs/밖파일.md", info["violations"])
+
+    def test_merge_host_hook_shell_quoting(self) -> None:
+        # H8: shlex.quote protects paths containing spaces, $, and quotes
+        tricky_home = Path(self._tmp.name) / 'home $USER "quoted"'
+        tricky_home.mkdir(parents=True)
+        specs = harness.host_specs(tricky_home)
+        for spec in specs.values():
+            harness.merge_host_hook(spec, tricky_home)
+
+        antigravity_data = json.loads(specs["gemini"]["hooks_file"].read_text(encoding="utf-8"))
+        cmd = antigravity_data[harness.ANTIGRAVITY_HOOK_KEY]["SessionStart"][0]["command"]
+        tokens = shlex.split(cmd, comments=True)
+        home_idx = tokens.index("--home")
+        self.assertEqual(tokens[home_idx + 1], str(tricky_home))
+
+        env = os.environ.copy()
+        env["AI_HARNESS_NO_SYNC"] = "1"
+        proc = subprocess.run(["sh", "-c", cmd], env=env, capture_output=True, text=True, timeout=5, check=True)
+        self.assertEqual(proc.stdout.strip(), "{}")
+
+    def test_upstream_pinned_sha_shallow_checkout_and_fail_closed(self) -> None:
+        # H2: shallow clone must reach historical pinned SHA via fetch/unshallow and fail closed on mismatch
+        remote = self.home / "upstream-origin"
+        (remote / "skills" / "demo-up").mkdir(parents=True)
+        (remote / "skills" / "demo-up" / "SKILL.md").write_text("---\nname: demo-up\n---\nv1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(remote), "init", "-q", "-b", "main"], check=True)
+        subprocess.run(["git", "-C", str(remote), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(remote), "config", "user.name", "Test"], check=True)
+        subprocess.run(["git", "-C", str(remote), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(remote), "commit", "-q", "-m", "v1"], check=True)
+        sha_v1 = subprocess.check_output(["git", "-C", str(remote), "rev-parse", "HEAD"], text=True).strip()
+
+        (remote / "skills" / "demo-up" / "SKILL.md").write_text("---\nname: demo-up\n---\nv2\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(remote), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(remote), "commit", "-q", "-m", "v2"], check=True)
+
+        lock_file = self.home / "upstream.lock.json"
+        lock_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "skills": [
+                        {
+                            "name": "demo-up",
+                            "repo_url": f"file://{remote}",
+                            "ref": "main",
+                            "sha": sha_v1,
+                            "subpath": "skills/demo-up",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with mock.patch.object(harness, "UPSTREAM_LOCK", lock_file):
+            warnings = harness.sync_upstream_repos(self.home, quiet=True)
+            self.assertEqual(warnings, [])
+            discovered = harness.discover_upstream_skills(self.home)
+            self.assertIn("demo-up", discovered)
+            self.assertIn("v1", (discovered["demo-up"] / "SKILL.md").read_text(encoding="utf-8"))
+
+            # Pin mismatch / nonexistent SHA must warn and fail closed (not link unpinned HEAD)
+            bad_lock = self.home / "bad-upstream.lock.json"
+            bad_lock.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0",
+                        "skills": [
+                            {
+                                "name": "demo-up",
+                                "repo_url": f"file://{remote}",
+                                "ref": "main",
+                                "sha": "0" * 40,
+                                "subpath": "skills/demo-up",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+        with mock.patch.object(harness, "UPSTREAM_LOCK", bad_lock):
+            warnings = harness.sync_upstream_repos(self.home, quiet=True)
+            self.assertTrue(warnings)
+            discovered = harness.discover_upstream_skills(self.home)
+            self.assertNotIn("demo-up", discovered)
+
+    def test_install_sh_and_doctor_succeed_without_venv_pyyaml(self) -> None:
+        # H1: install.sh -> doctor -> validate_public_package.py works with stdlib-only python3
+        fresh_home = Path(self._tmp.name) / "fresh-home"
+        fresh_home.mkdir(parents=True)
+        env = os.environ.copy()
+        if Path("/usr/bin/python3").is_file():
+            env["PATH"] = "/usr/bin:/bin"
+        proc = subprocess.run(
+            ["sh", str(REPO_ROOT / "install.sh"), "--home", str(fresh_home), "--skip-upstream"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS: doctor verified 3 hosts", proc.stdout)
+
+    def test_eval_gates_workflow_covers_harness_and_metadata_paths(self) -> None:
+        # H9: eval-gates.yml pull_request paths must cover harness, install.sh, gitignore, agents, and manifests
+        wf_text = (REPO_ROOT / ".github" / "workflows" / "eval-gates.yml").read_text(encoding="utf-8")
+        for required_path in (
+            '".github/workflows/eval-gates.yml"',
+            '".gitignore"',
+            '"harness/**"',
+            '"install.sh"',
+            '"skills/**/agents/**"',
+            '"skills/**/MANIFEST.txt"',
+        ):
+            self.assertIn(required_path, wf_text)
 
 
 if __name__ == "__main__":

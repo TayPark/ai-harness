@@ -7,12 +7,158 @@ import json
 import re
 import sys
 from pathlib import Path, PurePosixPath
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 try:
     import yaml
-except ImportError as exc:  # pragma: no cover - exercised by missing dependency
-    raise SystemExit("Install PyYAML before running this check.") from exc
+except ImportError:
+    yaml = None
+
+
+class YamlParseError(ValueError):
+    """Raised when YAML metadata cannot be parsed."""
+
+
+def _parse_simple_scalar(raw: str, lineno: int) -> Any:
+    if raw.startswith('"'):
+        i = 1
+        escaped = False
+        while i < len(raw):
+            ch = raw[i]
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                break
+            i += 1
+        else:
+            raise YamlParseError(f"line {lineno}: unterminated double-quoted string")
+        trailing = raw[i + 1 :].strip()
+        if trailing and not trailing.startswith("#"):
+            raise YamlParseError(f"line {lineno}: unexpected content after quoted string")
+        try:
+            return json.loads(raw[: i + 1])
+        except json.JSONDecodeError as exc:
+            raise YamlParseError(f"line {lineno}: invalid double-quoted string: {exc}") from exc
+
+    if raw.startswith("'"):
+        chars: list[str] = []
+        i = 1
+        while i < len(raw):
+            ch = raw[i]
+            if ch == "'":
+                if i + 1 < len(raw) and raw[i + 1] == "'":
+                    chars.append("'")
+                    i += 2
+                    continue
+                break
+            chars.append(ch)
+            i += 1
+        else:
+            raise YamlParseError(f"line {lineno}: unterminated single-quoted string")
+        trailing = raw[i + 1 :].strip()
+        if trailing and not trailing.startswith("#"):
+            raise YamlParseError(f"line {lineno}: unexpected content after quoted string")
+        return "".join(chars)
+
+    comment_idx = raw.find(" #")
+    val = raw[:comment_idx].rstrip() if comment_idx >= 0 else raw.rstrip()
+    if ": " in val or val.endswith(":"):
+        raise YamlParseError(f"line {lineno}: mapping value not allowed in unquoted scalar")
+    lower = val.lower()
+    if lower == "true":
+        return True
+    if lower == "false":
+        return False
+    if lower in ("null", "~"):
+        return None
+    return val
+
+
+def _parse_simple_yaml(text: str) -> Any:
+    """Stdlib fallback parser for indentation-based YAML mappings used in skill metadata."""
+    root: dict[str, Any] = {}
+    stack: list[tuple[int, dict[str, Any]]] = []
+    pending: tuple[int, dict[str, Any], str] | None = None
+
+    for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.rstrip("\r\n")
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped in ("---", "...") and line == stripped:
+            continue
+
+        leading_len = len(line) - len(line.lstrip(" \t"))
+        leading = line[:leading_len]
+        if "\t" in leading:
+            raise YamlParseError(f"line {lineno}: tab characters are not allowed for indentation")
+        indent = len(leading)
+
+        if pending is not None:
+            p_indent, p_dict, p_key = pending
+            if indent > p_indent:
+                child: dict[str, Any] = {}
+                p_dict[p_key] = child
+                stack.append((indent, child))
+            pending = None
+
+        if not stack:
+            stack.append((indent, root))
+        else:
+            while len(stack) > 1 and stack[-1][0] > indent:
+                stack.pop()
+            if stack[-1][0] != indent:
+                raise YamlParseError(f"line {lineno}: inconsistent indentation")
+
+        colon_idx = -1
+        in_quote: str | None = None
+        escaped = False
+        for idx, ch in enumerate(stripped):
+            if in_quote:
+                if escaped:
+                    escaped = False
+                elif in_quote == '"' and ch == "\\":
+                    escaped = True
+                elif ch == in_quote:
+                    in_quote = None
+                continue
+            if ch in ('"', "'"):
+                in_quote = ch
+                continue
+            if ch == ":" and (idx + 1 == len(stripped) or stripped[idx + 1] in (" ", "\t")):
+                colon_idx = idx
+                break
+        if colon_idx < 0:
+            raise YamlParseError(f"line {lineno}: expected 'key: value' mapping entry")
+
+        raw_key = stripped[:colon_idx].strip()
+        if not raw_key:
+            raise YamlParseError(f"line {lineno}: empty mapping key")
+        key = _parse_simple_scalar(raw_key, lineno) if raw_key[0] in ('"', "'") else raw_key
+        if not isinstance(key, str) or not key:
+            raise YamlParseError(f"line {lineno}: mapping key must be a non-empty string")
+
+        raw_val = stripped[colon_idx + 1 :].strip()
+        current = stack[-1][1]
+        if not raw_val or raw_val.startswith("#"):
+            current[key] = None
+            pending = (indent, current, key)
+        else:
+            current[key] = _parse_simple_scalar(raw_val, lineno)
+
+    return root if stack else None
+
+
+def load_yaml(text: str) -> Any:
+    if yaml is not None:
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise YamlParseError(str(exc)) from exc
+    return _parse_simple_yaml(text)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,8 +211,8 @@ def check_frontmatter(path: Path, errors: list[str]) -> None:
         fail(errors, f"unterminated YAML frontmatter: {path.relative_to(ROOT)}")
         return
     try:
-        data = yaml.safe_load(text[4:closing])
-    except yaml.YAMLError as exc:
+        data = load_yaml(text[4:closing])
+    except YamlParseError as exc:
         fail(errors, f"invalid frontmatter in {path.relative_to(ROOT)}: {exc}")
         return
     if not isinstance(data, dict):
@@ -117,8 +263,8 @@ def main() -> int:
             fail(errors, f"missing UI metadata: {metadata.relative_to(ROOT)}")
         else:
             try:
-                data = yaml.safe_load(metadata.read_text(encoding="utf-8"))
-            except yaml.YAMLError as exc:
+                data = load_yaml(metadata.read_text(encoding="utf-8"))
+            except YamlParseError as exc:
                 fail(errors, f"invalid UI metadata in {metadata.relative_to(ROOT)}: {exc}")
             else:
                 interface = data.get("interface") if isinstance(data, dict) else None
@@ -165,8 +311,8 @@ def main() -> int:
                 fail(errors, f"invalid JSON in {relative}: {exc}")
         if path.suffix == ".yaml":
             try:
-                yaml.safe_load(text)
-            except yaml.YAMLError as exc:
+                load_yaml(text)
+            except YamlParseError as exc:
                 fail(errors, f"invalid YAML in {relative}: {exc}")
         if path.suffix == ".md":
             check_links(path, text, errors)
