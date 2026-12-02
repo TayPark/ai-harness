@@ -233,6 +233,7 @@ else:
 }
 ```
 - Mechanical vs. Semantic Validation: Deterministic validators enforce schema integrity, enum membership, weight sums, arithmetic, unresolved `evidence_ids`, `freshness_window`, `exceptions[]` expiry, and gate precedence; they do **not** certify semantic adequacy of evidence contents.
+- `exceptions[].target_id` Contract: Valid targets are conditional-optional stage dimensions (`I6` in Implementation, `O4` in Operation), Verification residual-risk or defect waivers (`V7`, `v7_defect_disposition_preflight_signoff`, or `V7:<waiver-id>`), and domain profile control exclusions (`A1`-`A4`, `D1`-`D4`, `S1`-`S4`, optionally scoped as `<control>:<module>`, declared in Requirement or matching the stage number). Mandatory stage dimensions and non-waivable hard-fails (`*-HF*`) cannot be exempted or waived.
 
 ---
 

@@ -361,6 +361,87 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
                 result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=datetime.fromisoformat(NOW[:-1] + "+00:00"))
                 self.assertEqual("PASS", result["decision"], result)
 
+    def test_v7_waivers_and_profile_exclusions_are_validated_with_stage_and_expiry_bounds(self) -> None:
+        # Verification accepts V7 waivers (short ID, slug, scoped ID) and stage-3 profile exclusions.
+        for target_id in ("V7", "v7_defect_disposition_preflight_signoff", "V7:DEF-104", "A3", "A3:rag", "D3:reconciliation", "S3"):
+            with self.subTest(stage="verification", target_id=target_id):
+                report = build_stage_report(
+                    self.rubric, "verification", "T2",
+                    scores={"v1_coverage_oracle_validity": 4},
+                    exceptions=[{"target_id": target_id, "approved_by": "rel-mgr", "expires_at": FUTURE}],
+                )
+                result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
+                self.assertEqual("VALID", result["validation_status"], result)
+                self.assertEqual("PASS", result["decision"], result)
+
+        # Requirement accepts lifecycle profile exclusions (A1-A4, D1-D4, S1-S4); other stages accept their own stage number.
+        for stage, target_id in (
+            ("requirement", "A3:rag"),
+            ("requirement", "D2:idempotency"),
+            ("requirement", "S1:air-gapped"),
+            ("requirement", "S4"),
+            ("implementation", "A2"),
+            ("implementation", "D2:replay"),
+            ("implementation", "S2:legacy-ui"),
+            ("operation", "A4:shadow"),
+            ("operation", "D4"),
+            ("operation", "S4"),
+        ):
+            with self.subTest(stage=stage, target_id=target_id):
+                report = build_stage_report(
+                    self.rubric, stage, "T2",
+                    exceptions=[{"target_id": target_id, "approved_by": "arch-lead", "expires_at": FUTURE}],
+                )
+                result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
+                self.assertEqual("VALID", result["validation_status"], result)
+                self.assertEqual("PASS", result["decision"], result)
+
+        # V7 waiver NEVER allows marking mandatory V7 as NOT_APPLICABLE.
+        v7_na = build_stage_report(
+            self.rubric, "verification", "T2",
+            scores={"v1_coverage_oracle_validity": 4},
+            statuses={"v7_defect_disposition_preflight_signoff": "NOT_APPLICABLE"},
+            exceptions=[{"target_id": "V7", "approved_by": "rel-mgr", "expires_at": FUTURE}],
+        )
+        res_v7_na = sdlc_gate.evaluate_sdlc_report(v7_na, self.rubric, now=NOW)
+        self.assertEqual("INVALID", res_v7_na["validation_status"])
+        self.assertTrue(any("mandatory dimension" in error for error in res_v7_na["errors"]), res_v7_na)
+
+        # Expired V7 waivers and profile exclusions fail closed as INVALID.
+        for stage, target_id in (("verification", "V7:DEF-104"), ("requirement", "A3:rag")):
+            with self.subTest(expired_stage=stage, target_id=target_id):
+                report = build_stage_report(
+                    self.rubric, stage, "T2",
+                    scores={"v1_coverage_oracle_validity": 4} if stage == "verification" else None,
+                    exceptions=[{"target_id": target_id, "approved_by": "lead", "expires_at": NOW}],
+                )
+                result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
+                self.assertEqual("INVALID", result["validation_status"])
+                self.assertTrue(any("expired" in error for error in result["errors"]), result)
+
+        # Mandatory dimensions, non-waivable hard-fails, and wrong-stage profile controls remain rejected.
+        for stage, bad_target in (
+            ("requirement", "R1"),
+            ("requirement", "R-HF01"),
+            ("requirement", "V7"),
+            ("implementation", "A3:rag"),
+            ("implementation", "V7"),
+            ("verification", "V1"),
+            ("verification", "V-HF01"),
+            ("verification", "A2"),
+            ("operation", "O1"),
+            ("operation", "O-HF01"),
+            ("operation", "D3"),
+        ):
+            with self.subTest(rejected_stage=stage, bad_target=bad_target):
+                report = build_stage_report(
+                    self.rubric, stage, "T2",
+                    exceptions=[{"target_id": bad_target, "approved_by": "lead", "expires_at": FUTURE}],
+                )
+                result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
+                self.assertEqual("INVALID", result["validation_status"])
+                self.assertTrue(any("exceptions[0].target_id" in error for error in result["errors"]), result)
+
     def test_default_clock_is_sampled_once_per_report(self) -> None:
         samples = []
 

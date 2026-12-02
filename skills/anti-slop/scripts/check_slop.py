@@ -107,7 +107,7 @@ EN_SCAFFOLD_RULES: list[tuple[str, re.Pattern[str]]] = [
 KO_TRANSLATIONESE_RULES: list[tuple[str, re.Pattern[str], str]] = [
     (
         "ko-double-passive",
-        re.compile(r"(?:되어지|보여지|만들어지|이루어지|주어지)(?:고|는|며|다|ㄴ|었)"),
+        re.compile(r"(?:되어|보여)(?:지(?:고|는|며|면|다)|진(?:다)?|졌(?:다)?|집니다)"),
         "high",
     ),
     ("ko-passive-suffix-yeojida", re.compile(r"[가-힣]+여진다"), "high"),
