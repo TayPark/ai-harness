@@ -127,8 +127,30 @@ class TestV2ReportAndStrictJson(unittest.TestCase):
             packet = common.make_packet(sample, "code", "Review", rubric, "2026-11-24T00:00:00Z")
             report = _sample_v2_report(packet)
             report["run_telemetry"]["blocking_deterministic_checks_passed"] = False
-            errors, _, _ = common.evaluate_report_v2(packet, report)
+            errors, score, decision = common.evaluate_report_v2(packet, report)
+            self.assertEqual(score, 83.33)
+            self.assertEqual(decision, "FAIL")
             self.assertTrue(any("blocking_deterministic_checks_passed=false" in e for e in errors))
+
+            # Same high-scoring report validates cleanly when summary.decision is FAIL.
+            report["summary"]["decision"] = "FAIL"
+            errors, score, decision = common.evaluate_report_v2(packet, report)
+            self.assertEqual(errors, [])
+            self.assertEqual(score, 83.33)
+            self.assertEqual(decision, "FAIL")
+
+            # Blocking deterministic failure also dominates INSUFFICIENT_EVIDENCE.
+            report["dimensions"][0].update(status="INSUFFICIENT_EVIDENCE", score=None, evidence_refs=[])
+            report["summary"]["weighted_score"] = 75.0
+            errors, score, decision = common.evaluate_report_v2(packet, report)
+            self.assertEqual(errors, [])
+            self.assertEqual(score, 75.0)
+            self.assertEqual(decision, "FAIL")
+
+            report["summary"]["decision"] = "INCONCLUSIVE"
+            errors, _, decision = common.evaluate_report_v2(packet, report)
+            self.assertEqual(decision, "FAIL")
+            self.assertTrue(any("locally calculated FAIL" in e for e in errors))
 
     def test_strict_json_rejects_overflow_float_and_duplicate_keys(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

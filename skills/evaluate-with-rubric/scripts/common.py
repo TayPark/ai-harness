@@ -182,10 +182,10 @@ def _is_secret_filename(relative_path: str) -> bool:
     return any(SECRET_FILENAME.fullmatch(part) for part in Path(relative_path).parts)
 
 
-def _read_and_hash(path: Path) -> tuple[str, int, str | None]:
+def _read_and_hash(path: Path, *, capture_bytes: bool = True) -> tuple[str, int, bytes | None]:
     before = path.stat()
     hasher = hashlib.sha256()
-    chunks: list[bytes] | None = [] if before.st_size <= MAX_TEXT_BYTES else None
+    chunks: list[bytes] | None = [] if capture_bytes and before.st_size <= MAX_TEXT_BYTES else None
     size = 0
     with path.open("rb") as source:
         while chunk := source.read(65536):
@@ -202,7 +202,7 @@ def _read_and_hash(path: Path) -> tuple[str, int, str | None]:
     ):
         raise RuntimeError(f"target changed while packet was being created: {path.name}")
     data = b"".join(chunks) if chunks is not None else None
-    return hasher.hexdigest(), size, data.decode("utf-8") if data is not None else None
+    return hasher.hexdigest(), size, data
 
 
 def _collect_paths(root: Path, scope_kind: str) -> tuple[list[tuple[str, Path | None, str | None]], list[dict[str, str]]]:
@@ -261,18 +261,19 @@ def make_evidence(root: Path, scope_kind: str, collected_at: str) -> tuple[list[
                 record["inspection"]["content_type"] = "SPECIAL_FILE"
         else:
             assert path is not None
-            file_hash, size, decoded = _read_and_hash(path)
+            is_secret = _is_secret_filename(relative)
+            file_hash, size, raw_bytes = _read_and_hash(path, capture_bytes=not is_secret)
             record["sha256"], record["size_bytes"] = file_hash, size
-            if _is_secret_filename(relative):
+            if is_secret:
                 record["omission_reason"] = "sensitive_filename"
                 record["inspection"]["content_type"] = "OMITTED_BY_FILENAME_POLICY"
-            elif decoded is None:
+            elif raw_bytes is None:
                 record["omission_reason"] = "file_over_1000000_bytes"
                 record["inspection"]["content_type"] = "SIZE_LIMIT"
             else:
                 try:
-                    decoded.encode("utf-8", errors="strict")
-                except UnicodeEncodeError:
+                    decoded = raw_bytes.decode("utf-8", errors="strict")
+                except UnicodeDecodeError:
                     record["omission_reason"] = "not_utf8_text"
                     record["inspection"]["content_type"] = "NON_UTF8"
                 else:
@@ -413,7 +414,13 @@ def _valid_refs(refs: Any, evidence_by_id: dict[str, dict[str, Any]], require_on
             errors.append(f"{label} cites evidence without included content: {ref}")
 
 
-def _evaluate_report_body(packet: dict[str, Any], report: dict[str, Any], errors: list[str]) -> tuple[float | None, str]:
+def _evaluate_report_body(
+    packet: dict[str, Any],
+    report: dict[str, Any],
+    errors: list[str],
+    *,
+    blocking_checks_failed: bool = False,
+) -> tuple[float | None, str]:
     rubric = packet["rubric"]
     if report.get("packet_id") != packet["packet_id"]:
         errors.append("report packet_id does not match packet")
@@ -514,7 +521,7 @@ def _evaluate_report_body(packet: dict[str, Any], report: dict[str, Any], errors
 
     weight_total = sum(weight for _, weight in scored)
     weighted_score = round(sum(score * weight for score, weight in scored) / (4 * weight_total) * 100, 2) if weight_total else None
-    if triggered:
+    if triggered or blocking_checks_failed:
         decision = "FAIL"
     elif critical_insufficient or required_insufficient or weighted_score is None:
         decision = "INCONCLUSIVE"
@@ -636,7 +643,10 @@ def evaluate_report_v2(packet: dict[str, Any], report: Any) -> tuple[list[str], 
     blocking_ok: bool | None = None
     if "run_telemetry" in report:
         blocking_ok = _validate_run_telemetry(report.get("run_telemetry"), errors)
-    weighted_score, decision = _evaluate_report_body(packet, report, errors)
-    if blocking_ok is False and decision == "PASS":
+    weighted_score, decision = _evaluate_report_body(
+        packet, report, errors, blocking_checks_failed=(blocking_ok is False)
+    )
+    summary = report.get("summary")
+    if blocking_ok is False and isinstance(summary, dict) and summary.get("decision") == "PASS":
         errors.append("blocking_deterministic_checks_passed=false cannot certify PASS")
     return errors, weighted_score, decision

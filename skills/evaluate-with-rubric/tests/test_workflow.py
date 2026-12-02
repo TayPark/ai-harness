@@ -87,6 +87,37 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNotNone(item["sha256"])
         self.assertIsNone(item["content"])
 
+    def test_binary_and_binary_secret_files_are_omitted_without_crashing(self) -> None:
+        target_dir = self.root / "binary_tree"
+        target_dir.mkdir()
+        (target_dir / "main.py").write_text("print('ok')\n", encoding="utf-8")
+        png = target_dir / "logo.png"
+        png.write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff\xfe\xfd")
+        p12 = target_dir / "cert.p12"
+        p12.write_bytes(b"\x30\x82\xff\xfe")
+        packet = make_packet(target_dir, "code", "Review mixed files", DEFAULT_RUBRIC, FIXED_TIME)
+        self.assertEqual([], packet_errors(packet))
+        self.assertTrue(packet_snapshot_matches(packet, target_dir))
+
+        png_item = next(item for item in packet["evidence"] if item["path"] == "logo.png")
+        self.assertEqual("OMITTED", png_item["content_status"])
+        self.assertEqual("not_utf8_text", png_item["omission_reason"])
+        self.assertEqual("NON_UTF8", png_item["inspection"]["content_type"])
+        self.assertEqual(12, png_item["size_bytes"])
+        self.assertIsNotNone(png_item["sha256"])
+        self.assertIsNone(png_item["content"])
+
+        p12_item = next(item for item in packet["evidence"] if item["path"] == "cert.p12")
+        self.assertEqual("OMITTED", p12_item["content_status"])
+        self.assertEqual("sensitive_filename", p12_item["omission_reason"])
+        self.assertEqual("OMITTED_BY_FILENAME_POLICY", p12_item["inspection"]["content_type"])
+        self.assertEqual(4, p12_item["size_bytes"])
+        self.assertIsNotNone(p12_item["sha256"])
+        self.assertIsNone(p12_item["content"])
+
+        png.write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff\xfe\xfc")
+        self.assertFalse(packet_snapshot_matches(packet, target_dir))
+
     def test_symlink_retargeting_makes_packet_stale(self) -> None:
         target_dir = self.root / "links"
         target_dir.mkdir()
