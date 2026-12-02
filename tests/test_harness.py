@@ -744,6 +744,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         proc_term = subprocess.run(
             [sys.executable, str(HARNESS_SCRIPT), "hook-budget", "--event", "PreInvocation", "--max-iterations", "5", "--home", str(self.home)],
             input=json.dumps({"invocationNum": 6, "conversationId": "conv-1"}),
+            env={**os.environ, "AI_HARNESS_HOOK_MODE": "enforce"},
             capture_output=True,
             text=True,
             timeout=5,
@@ -1271,6 +1272,161 @@ class HarnessLifecycleTests(unittest.TestCase):
             '"skills/**/MANIFEST.txt"',
         ):
             self.assertIn(required_path, wf_text)
+
+
+class HarnessHardeningTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name) / "home"
+        self.home.mkdir()
+
+    def _run(self, sub: str, payload: str, mode: str | None = None, extra: list[str] | None = None):
+        env = {k: v for k, v in os.environ.items() if k not in ("AI_HARNESS_HOOK_MODE", "AI_HARNESS_NO_HOOKS")}
+        if mode is not None:
+            env["AI_HARNESS_HOOK_MODE"] = mode
+        return subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), sub, "--home", str(self.home), *(extra or [])],
+            input=payload,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_guard_fails_closed_on_malformed_and_oversized_stdin(self) -> None:
+        for payload in ("{not json", '{"a": "' + "x" * 300000 + '"}'):
+            proc = self._run("hook-guard", payload, mode="enforce")
+            self.assertEqual(json.loads(proc.stdout)["decision"], "force_ask")
+            last = json.loads((harness.state_dir_for(self.home) / "traces.jsonl").read_text().splitlines()[-1])
+            self.assertEqual(last["event"], "PreToolUseInvalidInput")
+        proc = self._run("hook-guard", "{not json", mode="audit")
+        self.assertEqual(json.loads(proc.stdout)["decision"], "allow")
+
+    def test_guard_catches_unspaced_operators_and_inline_interpreters(self) -> None:
+        for cmd in (
+            "cat /repo/.env;echo",
+            "cat server.key&&ls",
+            "cat /repo/.env|head",
+            "cat $(ls ~/.ssh/id_rsa)",
+            "python3 -c \"open('.env').read()\"",
+        ):
+            res = harness.evaluate_pre_tool_use({"toolCall": {"args": {"CommandLine": cmd}}})
+            self.assertEqual(res["decision"], "deny", cmd)
+        ok = harness.evaluate_pre_tool_use({"toolCall": {"args": {"CommandLine": "echo monkey; ls environment"}}})
+        self.assertEqual(ok["decision"], "allow")
+
+    def test_guard_blocks_exact_flash_models(self) -> None:
+        for val in ("flash", "flash_lite", "gemini-3.8-flash-001"):
+            res = harness.evaluate_pre_tool_use({"toolCall": {"args": {"Model": val}}})
+            self.assertEqual(res["decision"], "deny", val)
+        res = harness.evaluate_pre_tool_use({"toolCall": {"args": {"Model": "inherit"}}})
+        self.assertEqual(res["decision"], "allow")
+
+    def test_hook_mode_shared_default_and_invalid(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AI_HARNESS_HOOK_MODE", None)
+            self.assertEqual(harness.hook_mode(), "audit")
+            os.environ["AI_HARNESS_HOOK_MODE"] = "ENFORCE"
+            self.assertEqual(harness.hook_mode(), "enforce")
+            os.environ["AI_HARNESS_HOOK_MODE"] = "bogus"
+            self.assertEqual(harness.hook_mode(), "audit")
+        payload = json.dumps({"invocationNum": 99})
+        proc = self._run("hook-budget", payload, extra=["--event", "PreInvocation", "--max-iterations", "5"])
+        self.assertEqual(json.loads(proc.stdout), {})
+        proc = self._run("hook-budget", payload, mode="enforce", extra=["--event", "PreInvocation", "--max-iterations", "5"])
+        self.assertEqual(json.loads(proc.stdout)["terminationBehavior"], "terminate")
+
+    def test_validate_packet_state_file_halts(self) -> None:
+        packet = Path(self._tmp.name) / "p.json"
+        packet.write_text(json.dumps({
+            "schema_version": "1.0", "task_id": "t1", "role": "implementer", "objective": "x",
+            "base_sha": "a" * 40, "write_scope": ["a.py"], "acceptance": ["ok"], "run_id": "run-1",
+            "budget": {"max_iterations": 3},
+        }))
+        st = Path(self._tmp.name) / "state.json"
+        harness.update_run_budget_state(st, {"consecutive_failures": 2})
+        ok, errs, _ = harness.validate_packet(packet, packet_type="TaskRequest", state_file=st)
+        self.assertTrue(any("two_strike_halt" in e for e in errs), errs)
+        harness.update_run_budget_state(st, {"consecutive_failures": 0, "iterations": 9})
+        _, errs, _ = harness.validate_packet(packet, packet_type="TaskRequest", state_file=st)
+        self.assertTrue(any("max_iterations" in e for e in errs), errs)
+        proc = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "validate-packet", str(packet), "--type", "TaskRequest", "--state-file", str(st)],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("max_iterations", proc.stderr)
+
+    def test_validate_packet_default_state_path(self) -> None:
+        packet = Path(self._tmp.name) / "p.json"
+        packet.write_text(json.dumps({
+            "schema_version": "1.0", "task_id": "t1", "role": "implementer", "objective": "x",
+            "base_sha": "a" * 40, "write_scope": ["a.py"], "acceptance": ["ok"], "run_id": "run-d",
+        }))
+        harness.update_run_budget_state(harness.run_state_path(Path(self._tmp.name), "run-d"), {"strikes": 2})
+        old = Path.cwd()
+        os.chdir(self._tmp.name)
+        try:
+            _, errs, _ = harness.validate_packet(packet, packet_type="TaskRequest")
+        finally:
+            os.chdir(old)
+        self.assertTrue(any("two_strike_halt" in e for e in errs), errs)
+
+    def test_doctor_reports_incomplete_on_permission_error(self) -> None:
+        with mock.patch.object(harness, "host_specs", return_value={"gemini": {"root_instruction": _Denied()}}):
+            with mock.patch.object(harness, "backup_root_for", return_value=self.home / "nobackup"):
+                import io
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    rc = harness.cmd_doctor(self.home, skip_repo_validate=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("INCOMPLETE", err.getvalue())
+        self.assertIn("unreadable=1", err.getvalue())
+
+    def test_doctor_expects_toolchain_role(self) -> None:
+        src = HARNESS_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('"TOOLCHAIN.md",', src)
+
+    def test_restore_rejects_path_traversal(self) -> None:
+        broot = harness.backup_root_for(self.home)
+        broot.mkdir(parents=True)
+        for bad in ("../x", "a/b", ".."):
+            with self.assertRaises(SystemExit):
+                harness.cmd_restore(self.home, bad, quiet=True)
+
+    def test_budget_state_capped_locked_and_private(self) -> None:
+        for i in range(harness.BUDGET_STATE_MAX_ENTRIES + 5):
+            harness.evaluate_budget_event(
+                {"conversationId": f"c{i}", "executionNum": i, "terminationReason": "x"}, self.home, event_kind="Stop"
+            )
+        sfile = harness.state_dir_for(self.home) / "budget-state.json"
+        data = json.loads(sfile.read_text())
+        self.assertEqual(len(data), harness.BUDGET_STATE_MAX_ENTRIES)
+        self.assertIn(f"c{harness.BUDGET_STATE_MAX_ENTRIES + 4}", data)
+        self.assertNotIn("c0", data)
+        self.assertEqual(stat.S_IMODE(sfile.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(harness.state_dir_for(self.home).stat().st_mode), 0o700)
+        self.assertTrue((harness.state_dir_for(self.home) / ".budget-state.lock").is_file())
+
+    def test_trace_and_benchmark_files_private(self) -> None:
+        harness.append_trace(self.home, {"conversationId": "c"}, event_kind="Stop")
+        harness.append_benchmark(self.home, {"role": "r"})
+        sdir = harness.state_dir_for(self.home)
+        for name in ("traces.jsonl", "benchmarks.jsonl"):
+            self.assertEqual(stat.S_IMODE((sdir / name).stat().st_mode), 0o600, name)
+        self.assertEqual(stat.S_IMODE(sdir.stat().st_mode), 0o700)
+
+    def test_upstream_lock_has_immutable_shas(self) -> None:
+        lock = json.loads((REPO_ROOT / "harness" / "upstream-skills.lock.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(lock["skills"]), 3)
+        for entry in lock["skills"]:
+            self.assertRegex(entry.get("sha", ""), r"^[0-9a-f]{40}$", entry["name"])
+
+
+class _Denied:
+    def is_file(self) -> bool:
+        raise PermissionError(1, "Operation not permitted")
 
 
 if __name__ == "__main__":

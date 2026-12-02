@@ -173,6 +173,13 @@ def state_dir_for(home: Path) -> Path:
     return home / ".local" / "state" / "ai-harness"
 
 
+def ensure_state_dir(home: Path) -> Path:
+    sdir = state_dir_for(home)
+    sdir.mkdir(parents=True, exist_ok=True)
+    os.chmod(sdir, 0o700)
+    return sdir
+
+
 def backup_root_for(home: Path) -> Path:
     return home / ".ai-harness-backups"
 
@@ -470,7 +477,11 @@ def cmd_restore(home: Path, target_ts: str, quiet: bool = False) -> Path:
             raise SystemExit(f"No backups available in {broot}")
         bdir = candidates[-1]
     else:
+        if "/" in target_ts or "\\" in target_ts or ".." in target_ts or not target_ts.strip():
+            raise SystemExit(f"Invalid backup timestamp: {target_ts!r}")
         bdir = broot / target_ts
+        if bdir.resolve().parent != broot.resolve():
+            raise SystemExit(f"Backup path escapes backup root: {bdir}")
         if not (bdir / "manifest.json").is_file():
             raise SystemExit(f"Backup not found: {bdir}")
 
@@ -927,6 +938,13 @@ def cmd_hook_sync(home: Path, emit_json: bool, ttl: int, worker: bool) -> int:
 
 PACKET_MAX_BYTES = 4096
 BANNED_GEMINI_MODEL_SUBSTR = "gemini-3.8-flash"
+BANNED_GEMINI_MODEL_EXACT = frozenset({"flash", "flash_lite"})
+HOOK_STDIN_MAX = 262144
+BUDGET_STATE_MAX_ENTRIES = 500
+SECRET_TEXT_RE = re.compile(
+    r"(?<![\w])\.env(?:\.[\w-]+)?(?![\w])|(?<![\w])\.ssh(?![\w])|id_rsa|id_ed25519|\.pem(?![\w])|\.key(?![\w])"
+)
+SHELL_SPLIT_RE = re.compile(r"[;&|()<>\s'\"`]+")
 CACHE_COHORTS = {"ro", "rw", "verify", "none"}
 STOP_REASONS = {
     "completed",
@@ -1015,20 +1033,41 @@ def _is_secret_path(path: Path) -> bool:
     return False
 
 
-def _read_hook_stdin() -> dict[str, Any]:
+def hook_mode() -> str:
+    raw = os.environ.get("AI_HARNESS_HOOK_MODE", "audit").strip().lower()
+    if raw in ("audit", "enforce"):
+        return raw
+    print(f"[warn] invalid AI_HARNESS_HOOK_MODE={raw!r}; using 'audit'", file=sys.stderr)
+    return "audit"
+
+
+def _is_banned_model(val: str) -> bool:
+    low = val.strip().lower()
+    return BANNED_GEMINI_MODEL_SUBSTR in low or low in BANNED_GEMINI_MODEL_EXACT
+
+
+def _read_hook_stdin_checked() -> tuple[dict[str, Any], str | None]:
     if sys.stdin.isatty():
-        return {}
+        return {}, None
     try:
-        raw = sys.stdin.read(262144)
+        raw = sys.stdin.read(HOOK_STDIN_MAX + 1)
     except OSError:
-        return {}
+        return {}, "unreadable hook stdin"
     if not raw or not raw.strip():
-        return {}
+        return {}, None
+    if len(raw) > HOOK_STDIN_MAX:
+        return {}, f"hook stdin exceeds {HOOK_STDIN_MAX} bytes (truncated)"
     try:
         parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else {}
     except json.JSONDecodeError:
-        return {}
+        return {}, "malformed hook stdin JSON"
+    if not isinstance(parsed, dict):
+        return {}, "hook stdin JSON root is not an object"
+    return parsed, None
+
+
+def _read_hook_stdin() -> dict[str, Any]:
+    return _read_hook_stdin_checked()[0]
 
 
 def _iter_arg_leaves(obj: Any, parent_key: str = "") -> list[tuple[str, str]]:
@@ -1054,7 +1093,7 @@ def _tokenize_command(cmd_str: str) -> list[str]:
 
 def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
     model_name = event.get("modelName")
-    if isinstance(model_name, str) and BANNED_GEMINI_MODEL_SUBSTR in model_name.lower():
+    if isinstance(model_name, str) and _is_banned_model(model_name):
         return {"decision": "deny", "reason": f"banned model '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
 
     tool_call = event.get("toolCall") if isinstance(event.get("toolCall"), dict) else {}
@@ -1065,7 +1104,7 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
     force_ask_reason: str | None = None
     for key, val in _iter_arg_leaves(args):
         kl = key.lower()
-        if "model" in kl and BANNED_GEMINI_MODEL_SUBSTR in val.lower():
+        if "model" in kl and _is_banned_model(val):
             return {"decision": "deny", "reason": f"banned model override '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
 
         if kl in PATH_ARG_KEYS or kl.endswith("_path") or kl.endswith("path") or kl.endswith("file"):
@@ -1076,8 +1115,11 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
         if kl in COMMAND_ARG_KEYS:
             if BANNED_GEMINI_MODEL_SUBSTR in val.lower():
                 return {"decision": "deny", "reason": f"banned model override '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
-            for tok in _tokenize_command(val):
-                cleaned = tok.strip("<>'\"`;|&()")
+            m_secret = SECRET_TEXT_RE.search(val)
+            if m_secret:
+                return {"decision": "deny", "reason": f"secret path access blocked: {m_secret.group(0)}"}
+            for tok in [t for part in _tokenize_command(val) for t in SHELL_SPLIT_RE.split(part)]:
+                cleaned = tok
                 if not cleaned:
                     continue
                 candidates = [cleaned]
@@ -1101,9 +1143,18 @@ def cmd_hook_guard(home: Path) -> int:
     if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
         print(json.dumps({"decision": "allow"}))
         return 0
-    event = _read_hook_stdin()
-    result = evaluate_pre_tool_use(event)
-    mode = os.environ.get("AI_HARNESS_HOOK_MODE", "audit").strip().lower()
+    event, stdin_err = _read_hook_stdin_checked()
+    mode = hook_mode()
+    if stdin_err:
+        append_trace(
+            home,
+            {},
+            event_kind="PreToolUseInvalidInput",
+            extra={"reason": stdin_err, "mode": mode},
+        )
+        result = {"decision": "force_ask", "reason": f"fail-closed: {stdin_err}"}
+    else:
+        result = evaluate_pre_tool_use(event)
     if mode != "enforce" and result.get("decision") != "allow":
         append_trace(
             home,
@@ -1118,6 +1169,9 @@ def cmd_hook_guard(home: Path) -> int:
         return 0
     print(json.dumps(result, ensure_ascii=False))
     return 0
+
+
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def run_state_path(repo_dir: Path, run_id: str) -> Path:
@@ -1187,18 +1241,26 @@ def evaluate_budget_event(
             resolved_kind = "PreInvocation"
 
     if resolved_kind == "Stop":
-        sdir = state_dir_for(home)
-        sdir.mkdir(parents=True, exist_ok=True)
+        sdir = ensure_state_dir(home)
         state_file = sdir / "budget-state.json"
         conv_id = str(event.get("conversationId") or "default")
-        all_state = load_json_file(state_file) if state_file.is_file() else {}
-        all_state[conv_id] = {
+        entry = {
             "executionNum": event.get("executionNum"),
             "terminationReason": event.get("terminationReason"),
             "error": _redact_secrets(event.get("error")) if event.get("error") is not None else None,
             "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         }
-        atomic_write_json(state_file, all_state)
+        with open(sdir / ".budget-state.lock", "w", encoding="utf-8") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                all_state = load_json_file(state_file) if state_file.is_file() else {}
+                all_state.pop(conv_id, None)
+                all_state[conv_id] = entry
+                while len(all_state) > BUDGET_STATE_MAX_ENTRIES:
+                    all_state.pop(next(iter(all_state)))
+                atomic_write_json(state_file, all_state, mode=0o600)
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
         return {}
 
     limit = max_iterations
@@ -1228,8 +1290,7 @@ def cmd_hook_budget(home: Path, event_kind: str | None = None, max_iterations: i
         return 0
     event = _read_hook_stdin()
     result = evaluate_budget_event(event, home, event_kind=event_kind, max_iterations=max_iterations)
-    mode = os.environ.get("AI_HARNESS_HOOK_MODE", "enforce").strip().lower()
-    if mode == "audit" and result.get("terminationBehavior") == "terminate":
+    if hook_mode() != "enforce" and result.get("terminationBehavior") == "terminate":
         print(f"[audit] hook-budget would terminate: {result}", file=sys.stderr)
         print("{}")
         return 0
@@ -1263,8 +1324,7 @@ def append_trace(
     event_kind: str | None = None,
     extra: dict[str, Any] | None = None,
 ) -> Path:
-    sdir = state_dir_for(home)
-    sdir.mkdir(parents=True, exist_ok=True)
+    sdir = ensure_state_dir(home)
     tfile = sdir / "traces.jsonl"
 
     tool_call = event.get("toolCall") if isinstance(event.get("toolCall"), dict) else None
@@ -1305,6 +1365,7 @@ def append_trace(
                 tf.write(line)
                 tf.flush()
                 os.fsync(tf.fileno())
+            os.chmod(tfile, 0o600)
         finally:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
     return tfile
@@ -1541,6 +1602,7 @@ def validate_packet(
     packet_path: Path,
     packet_type: str | None = None,
     base_dir: Path | None = None,
+    state_file: Path | None = None,
 ) -> tuple[bool, list[str], dict[str, Any]]:
     errors: list[str] = []
     if not packet_path.is_file():
@@ -1659,6 +1721,17 @@ def validate_packet(
                             f"cache_write_tokens ({write_tok}) exceeds input_tokens ({in_tok})"
                         )
 
+    eff_state = state_file
+    if eff_state is None and isinstance(data.get("run_id"), str) and RUN_ID_RE.match(data["run_id"]):
+        cand = run_state_path(Path.cwd(), data["run_id"])
+        if cand.is_file():
+            eff_state = cand
+    if eff_state is not None:
+        st_budget = data.get("budget") if resolved_type == "TaskRequest" and isinstance(data.get("budget"), dict) else None
+        st_ok, st_reason, _ = check_run_budget_state(eff_state, st_budget)
+        if not st_ok:
+            errors.append(f"[{resolved_type}] run state halt: stop_reason={st_reason} ({eff_state})")
+
     return len(errors) == 0, errors, data
 
 
@@ -1726,8 +1799,7 @@ def check_scope(
 
 
 def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
-    sdir = state_dir_for(home)
-    sdir.mkdir(parents=True, exist_ok=True)
+    sdir = ensure_state_dir(home)
     bfile = sdir / "benchmarks.jsonl"
     payload: dict[str, Any] = {
         "ts": record.get("ts") or datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -1768,6 +1840,7 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
                 bf.write(line)
                 bf.flush()
                 os.fsync(bf.fileno())
+            os.chmod(bfile, 0o600)
         finally:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
     return bfile
@@ -1775,9 +1848,10 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
 
 def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool = False) -> int:
     errors: list[str] = []
+    unreadable: list[str] = []
     specs = host_specs(home)
 
-    for name, spec in specs.items():
+    def check_host(name: str, spec: dict[str, Any]) -> None:
         root_file: Path = spec["root_instruction"]
         if not root_file.is_file():
             errors.append(f"[{name}] missing compiled root instruction: {root_file}")
@@ -1804,6 +1878,7 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
             "scout.md",
             "CONTRACTS.md",
             "ROUTING.md",
+            "TOOLCHAIN.md",
         ]
         if (CORE_DIR / "MEMORY.md").is_file():
             expected_roles.append("MEMORY.md")
@@ -1851,6 +1926,8 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                 )
                 if not found:
                     errors.append(f"[{name}] missing {HOOK_MARKER} SessionStart hook in {hooks_file}")
+        except PermissionError:
+            raise
         except Exception as exc:
             errors.append(f"[{name}] invalid JSON in {hooks_file}: {exc}")
 
@@ -1875,17 +1952,39 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                     if BANNED_GEMINI_MODEL_SUBSTR in raw_cfg.lower():
                         errors.append(f"[gemini] banned model '{BANNED_GEMINI_MODEL_SUBSTR}' configured in {cfg}")
 
+    for name, spec in specs.items():
+        try:
+            check_host(name, spec)
+        except PermissionError as exc:
+            unreadable.append(f"[{name}] {exc}")
+
     broot = backup_root_for(home)
-    if broot.is_dir():
-        mode = stat.S_IMODE(broot.stat().st_mode)
-        if mode != 0o700:
-            errors.append(f"[backup] {broot} permissions {oct(mode)} != 0o700")
+    try:
+        if broot.is_dir():
+            mode = stat.S_IMODE(broot.stat().st_mode)
+            if mode != 0o700:
+                errors.append(f"[backup] {broot} permissions {oct(mode)} != 0o700")
+    except PermissionError as exc:
+        unreadable.append(f"[backup] {exc}")
 
     if not skip_repo_validate:
         ok, out = validate_public_repo()
         if not ok:
             errors.append(f"[repo] validate_public_package.py failed: {out}")
 
+    if unreadable:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        for err in unreadable:
+            print(f"UNREADABLE: {err}", file=sys.stderr)
+        total = len(specs)
+        bad = len({u.split("]")[0] for u in unreadable})
+        print(
+            f"INCOMPLETE: doctor accessible={max(total - bad, 0)} unreadable={bad} of {total} targets "
+            f"(home={home}); grant access and rerun",
+            file=sys.stderr,
+        )
+        return 1
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
@@ -1930,6 +2029,11 @@ def main(argv: list[str] | None = None) -> int:
     p_validate.add_argument("packet_file", help="Path to JSON envelope file")
     p_validate.add_argument("--type", dest="packet_type", choices=sorted(PACKET_SPECS.keys()), default=None)
     p_validate.add_argument("--base-dir", default=None, help="Allowed base directory for shared_prefix_ref and artifact resolution")
+    p_validate.add_argument(
+        "--state-file",
+        default=None,
+        help="Run state JSON (default: .work/handoffs/<run_id>/.state.json under cwd when it exists)",
+    )
     p_validate.add_argument("--log-benchmark", action="store_true", help="Append observation to benchmarks.jsonl")
     add_home(p_validate)
     p_validate.add_argument("--role", default=None)
@@ -2021,7 +2125,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "validate-packet":
         base_dir = Path(args.base_dir) if args.base_dir else None
-        ok, errs, data = validate_packet(Path(args.packet_file), packet_type=args.packet_type, base_dir=base_dir)
+        ok, errs, data = validate_packet(
+            Path(args.packet_file),
+            packet_type=args.packet_type,
+            base_dir=base_dir,
+            state_file=Path(args.state_file) if args.state_file else None,
+        )
         if args.log_benchmark:
             cm = data.get("cache_metrics") if isinstance(data.get("cache_metrics"), dict) else {}
             in_tok = args.input_tokens if args.input_tokens is not None else cm.get("input_tokens")
