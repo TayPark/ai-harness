@@ -100,6 +100,33 @@ class ValidatorFixtureTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("MANIFEST.txt differs", errors)
 
+    def test_stdlib_yaml_fallback_passes_and_rejects_malformed(self) -> None:
+        saved_yaml = vpp.yaml
+        vpp.yaml = None
+        try:
+            code, errors = self.run_main()
+            self.assertEqual(0, code, errors)
+
+            self.write(
+                "skills/demo/agents/openai.yaml",
+                'interface:\n  display_name: "Demo: Quoted # ok"\n  short_description: \'It\'\'s fine\'\n',
+            )
+            code, errors = self.run_main()
+            self.assertEqual(0, code, errors)
+
+            # Malformed YAML (unterminated quote, tab indent, missing colon) must fail
+            for bad in (
+                'interface:\n  display_name: "unclosed\n',
+                'interface:\n\tdisplay_name: "tab"\n',
+                'interface\n  display_name: "missing colon"\n',
+            ):
+                self.write("skills/demo/agents/openai.yaml", bad)
+                code, errors = self.run_main()
+                self.assertEqual(1, code, f"expected failure for {bad!r}")
+                self.assertIn("invalid UI metadata", errors)
+        finally:
+            vpp.yaml = saved_yaml
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -95,12 +96,12 @@ def load_json_file(path: Path) -> dict[str, Any]:
     return data
 
 
-def atomic_write_text(target: Path, content: str, mode: int | None = None) -> None:
+def atomic_write_bytes(target: Path, content: bytes, mode: int | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.tmp.")
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        with os.fdopen(fd, "wb") as handle:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
@@ -113,6 +114,10 @@ def atomic_write_text(target: Path, content: str, mode: int | None = None) -> No
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
         raise
+
+
+def atomic_write_text(target: Path, content: str, mode: int | None = None) -> None:
+    atomic_write_bytes(target, content.encode("utf-8"), mode=mode)
 
 
 def atomic_write_json(target: Path, data: dict[str, Any], mode: int | None = None) -> None:
@@ -188,6 +193,35 @@ def discover_local_skills(repo_root: Path) -> dict[str, Path]:
     return found
 
 
+def _git_rev_parse(repo: Path, rev: str, env: dict[str, str] | None = None) -> str | None:
+    if not (repo / ".git").exists():
+        return None
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+            env=env,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        ).strip()
+        return out.lower() or None
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+
+def _matches_pinned_sha(repo: Path, pinned_sha: str, env: dict[str, str] | None = None) -> bool:
+    pin = pinned_sha.strip().lower()
+    if not pin:
+        return True
+    head = _git_rev_parse(repo, "HEAD", env=env)
+    if not head:
+        return False
+    if len(pin) == 40:
+        return head == pin
+    resolved = _git_rev_parse(repo, pin, env=env)
+    return resolved is not None and head == resolved
+
+
 def discover_upstream_skills(home: Path) -> dict[str, Path]:
     found: dict[str, Path] = {}
     if not UPSTREAM_LOCK.is_file():
@@ -197,9 +231,15 @@ def discover_upstream_skills(home: Path) -> dict[str, Path]:
     for entry in lock.get("skills", []):
         name = entry.get("name")
         subpath = entry.get("subpath", "")
+        pinned_sha = entry.get("sha")
+        if isinstance(pinned_sha, str):
+            pinned_sha = pinned_sha.strip() or None
         if not name:
             continue
-        target = (cache_root / name / subpath).resolve() if subpath else (cache_root / name).resolve()
+        repo_dir = cache_root / name
+        if pinned_sha and not _matches_pinned_sha(repo_dir, pinned_sha):
+            continue
+        target = (repo_dir / subpath).resolve() if subpath else repo_dir.resolve()
         if (target / "SKILL.md").is_file():
             found[name] = target
     return found
@@ -221,6 +261,8 @@ def sync_upstream_repos(home: Path, quiet: bool = False) -> list[str]:
         url = entry.get("repo_url")
         ref = entry.get("ref", "main")
         pinned_sha = entry.get("sha")
+        if isinstance(pinned_sha, str):
+            pinned_sha = pinned_sha.strip() or None
         if not name or not url:
             continue
         dest = cache_root / name
@@ -236,35 +278,71 @@ def sync_upstream_repos(home: Path, quiet: bool = False) -> list[str]:
                     check=True,
                 )
             elif (dest / ".git").exists():
-                subprocess.run(
-                    ["git", "-C", str(dest), "fetch", "--depth", "1", "origin", ref],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=15,
-                    check=True,
-                )
-                subprocess.run(
-                    ["git", "-C", str(dest), "reset", "--hard", f"origin/{ref}"],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=10,
-                    check=True,
-                )
+                if not (pinned_sha and _matches_pinned_sha(dest, pinned_sha, env=env)):
+                    subprocess.run(
+                        ["git", "-C", str(dest), "fetch", "--depth", "1", "origin", ref],
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        timeout=15,
+                        check=True,
+                    )
+                    if not pinned_sha:
+                        subprocess.run(
+                            ["git", "-C", str(dest), "reset", "--hard", f"origin/{ref}"],
+                            env=env,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            timeout=10,
+                            check=True,
+                        )
             if pinned_sha:
-                subprocess.run(
-                    ["git", "-C", str(dest), "checkout", "--quiet", pinned_sha],
-                    env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    timeout=10,
-                    check=True,
-                )
-        except (subprocess.SubprocessError, OSError) as exc:
+                if not _matches_pinned_sha(dest, pinned_sha, env=env):
+                    if _git_rev_parse(dest, pinned_sha, env=env) is None:
+                        fetch_pin = subprocess.run(
+                            ["git", "-C", str(dest), "fetch", "--depth", "1", "origin", pinned_sha],
+                            env=env,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            timeout=15,
+                            check=False,
+                        )
+                        if fetch_pin.returncode != 0 or _git_rev_parse(dest, pinned_sha, env=env) is None:
+                            if (dest / ".git" / "shallow").is_file():
+                                subprocess.run(
+                                    ["git", "-C", str(dest), "fetch", "--unshallow", "origin"],
+                                    env=env,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE,
+                                    text=True,
+                                    timeout=30,
+                                    check=True,
+                                )
+                            else:
+                                subprocess.run(
+                                    ["git", "-C", str(dest), "fetch", "origin", ref],
+                                    env=env,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE,
+                                    text=True,
+                                    timeout=30,
+                                    check=True,
+                                )
+                    subprocess.run(
+                        ["git", "-C", str(dest), "checkout", "--force", "--quiet", pinned_sha],
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        timeout=10,
+                        check=True,
+                    )
+                if not _matches_pinned_sha(dest, pinned_sha, env=env):
+                    raise RuntimeError(f"HEAD does not match pinned sha {pinned_sha}")
+        except (subprocess.SubprocessError, OSError, RuntimeError) as exc:
             msg = f"upstream sync skipped for {name}: {exc}"
             warnings.append(msg)
             if not quiet:
@@ -340,7 +418,16 @@ def cmd_backup(home: Path, quiet: bool = False) -> Path:
                     elif child.is_dir():
                         entries.append({"name": child.name, "kind": "dir"})
                     elif child.is_file():
-                        entries.append({"name": child.name, "kind": "file"})
+                        entry: dict[str, Any] = {"name": child.name, "kind": "file"}
+                        if d == spec["roles_dir"]:
+                            rel_child = child.relative_to(home).as_posix()
+                            dst = bdir / "files" / rel_child
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(child, dst)
+                            os.chmod(dst, 0o600)
+                            entry["mode"] = stat.S_IMODE(child.stat().st_mode)
+                            entry["backup_relpath"] = (Path("files") / rel_child).as_posix()
+                        entries.append(entry)
             dir_inventories[d_rel] = entries
 
     manifest = {
@@ -406,7 +493,7 @@ def cmd_restore(home: Path, target_ts: str, quiet: bool = False) -> Path:
                 if p.parent.is_dir() and not any(p.parent.iterdir()):
                     p.parent.rmdir()
 
-    # 2. Restore original directory symlinks
+    # 2. Restore original directory symlinks and backed-up regular files
     for d_rel, entries in manifest.get("directories", {}).items():
         d_path = home / d_rel
         for entry in entries:
@@ -417,6 +504,14 @@ def cmd_restore(home: Path, target_ts: str, quiet: bool = False) -> Path:
                     link_path.unlink(missing_ok=True)
                 if not link_path.exists():
                     os.symlink(entry["symlink_target"], link_path)
+            elif entry["kind"] == "file" and entry.get("backup_relpath"):
+                src = bdir / entry["backup_relpath"]
+                if src.is_file():
+                    dst = d_path / entry["name"]
+                    d_path.mkdir(parents=True, exist_ok=True)
+                    if dst.is_symlink():
+                        dst.unlink(missing_ok=True)
+                    atomic_write_bytes(dst, src.read_bytes(), mode=entry.get("mode"))
 
     # 3. Restore tracked files
     for rec in manifest.get("files", []):
@@ -435,8 +530,7 @@ def cmd_restore(home: Path, target_ts: str, quiet: bool = False) -> Path:
             dst.parent.mkdir(parents=True, exist_ok=True)
             if dst.is_symlink():
                 dst.unlink(missing_ok=True)
-            data = src.read_text(encoding="utf-8")
-            atomic_write_text(dst, data, mode=rec.get("mode"))
+            atomic_write_bytes(dst, src.read_bytes(), mode=rec.get("mode"))
 
     if not quiet:
         print(f"[restore] restored snapshot {bdir.name}")
@@ -469,8 +563,10 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
     script_path = Path(__file__).resolve()
     data = load_json_file(hooks_file)
 
+    q_script = shlex.quote(str(script_path))
+    q_home = shlex.quote(str(home))
     if kind == "antigravity":
-        cmd = f'python3 "{script_path}" hook-sync --json --home "{home}" {HOOK_MARKER}'
+        cmd = f"python3 {q_script} hook-sync --json --home {q_home} {HOOK_MARKER}"
         data[ANTIGRAVITY_HOOK_KEY] = {
             "enabled": True,
             "SessionStart": [
@@ -484,7 +580,7 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
         atomic_write_json(hooks_file, data)
         return
 
-    cmd = f'python3 "{script_path}" hook-sync --home "{home}" {HOOK_MARKER}'
+    cmd = f"python3 {q_script} hook-sync --home {q_home} {HOOK_MARKER}"
     new_block = {
         "hooks": [
             {
@@ -973,6 +1069,36 @@ def _is_non_neg_int(val: Any) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
+def _verify_file_reference(
+    label: str,
+    ref: Any,
+    allowed_roots: list[Path],
+    errors: list[str],
+) -> None:
+    if not isinstance(ref, dict):
+        errors.append(f"{label} must be an object")
+        return
+    ref_path_str = ref.get("path")
+    ref_sha = ref.get("sha256")
+    if not isinstance(ref_path_str, str) or not ref_path_str.strip():
+        errors.append(f"{label}.path must be a non-empty string")
+    if not isinstance(ref_sha, str) or not SHA256_RE.match(ref_sha):
+        errors.append(f"{label}.sha256 must be a 64-char lowercase hex string")
+    if isinstance(ref_path_str, str) and ref_path_str.strip() and isinstance(ref_sha, str) and SHA256_RE.match(ref_sha):
+        resolved_ref, path_err = _resolve_contained_path(ref_path_str, allowed_roots)
+        if path_err:
+            errors.append(f"{label} {path_err}")
+        elif resolved_ref is None or not resolved_ref.is_file():
+            errors.append(f"{label} file not found: {ref_path_str}")
+        else:
+            actual_sha = sha256_file(resolved_ref)
+            if actual_sha != ref_sha:
+                errors.append(
+                    f"{label} sha256 mismatch for {ref_path_str}: "
+                    f"expected {ref_sha}, got {actual_sha}"
+                )
+
+
 def validate_packet(
     packet_path: Path,
     packet_type: str | None = None,
@@ -1022,26 +1148,17 @@ def validate_packet(
         if data["attempts_made"] < 1:
             errors.append("[EscalationPacket] attempts_made must be >= 1")
 
-    if resolved_type == "ReturnPacket" and isinstance(data.get("artifacts"), list):
-        for idx, art in enumerate(data["artifacts"]):
-            if not isinstance(art, dict):
-                errors.append(f"[ReturnPacket] artifacts[{idx}] must be an object")
-                continue
-            art_path_str = art.get("path")
-            expected_sha = art.get("sha256")
-            if art_path_str and expected_sha:
-                art_path = Path(art_path_str)
-                if not art_path.is_absolute():
-                    art_path = (packet_path.parent / art_path).resolve()
-                if not art_path.is_file():
-                    errors.append(f"[ReturnPacket] artifacts[{idx}] file not found: {art_path_str}")
-                else:
-                    actual_sha = sha256_file(art_path)
-                    if actual_sha != expected_sha:
-                        errors.append(
-                            f"[ReturnPacket] artifacts[{idx}] sha256 mismatch for {art_path_str}: "
-                            f"expected {expected_sha}, got {actual_sha}"
-                        )
+    allowed_roots = [base_dir.resolve()] if base_dir is not None else [
+        packet_path.parent.resolve(),
+        Path.cwd().resolve(),
+    ]
+
+    if resolved_type == "ReturnPacket" and "artifacts" in data and data["artifacts"] is not None:
+        if not isinstance(data["artifacts"], list):
+            errors.append("[ReturnPacket] artifacts must be a list")
+        else:
+            for idx, art in enumerate(data["artifacts"]):
+                _verify_file_reference(f"[ReturnPacket] artifacts[{idx}]", art, allowed_roots, errors)
 
     if resolved_type == "TaskRequest":
         if "cache_cohort" in data and data["cache_cohort"] is not None:
@@ -1053,33 +1170,7 @@ def validate_packet(
             if not isinstance(data["cache_key"], str) or not data["cache_key"].strip():
                 errors.append("[TaskRequest] cache_key must be a non-empty string")
         if "shared_prefix_ref" in data and data["shared_prefix_ref"] is not None:
-            ref = data["shared_prefix_ref"]
-            if not isinstance(ref, dict):
-                errors.append("[TaskRequest] shared_prefix_ref must be an object")
-            else:
-                ref_path_str = ref.get("path")
-                ref_sha = ref.get("sha256")
-                if not isinstance(ref_path_str, str) or not ref_path_str.strip():
-                    errors.append("[TaskRequest] shared_prefix_ref.path must be a non-empty string")
-                if not isinstance(ref_sha, str) or not SHA256_RE.match(ref_sha):
-                    errors.append("[TaskRequest] shared_prefix_ref.sha256 must be a 64-char lowercase hex string")
-                if isinstance(ref_path_str, str) and ref_path_str.strip() and isinstance(ref_sha, str) and SHA256_RE.match(ref_sha):
-                    allowed_roots = [base_dir.resolve()] if base_dir is not None else [
-                        packet_path.parent.resolve(),
-                        Path.cwd().resolve(),
-                    ]
-                    resolved_ref, path_err = _resolve_contained_path(ref_path_str, allowed_roots)
-                    if path_err:
-                        errors.append(f"[TaskRequest] shared_prefix_ref {path_err}")
-                    elif resolved_ref is None or not resolved_ref.is_file():
-                        errors.append(f"[TaskRequest] shared_prefix_ref file not found: {ref_path_str}")
-                    else:
-                        actual_sha = sha256_file(resolved_ref)
-                        if actual_sha != ref_sha:
-                            errors.append(
-                                f"[TaskRequest] shared_prefix_ref sha256 mismatch for {ref_path_str}: "
-                                f"expected {ref_sha}, got {actual_sha}"
-                            )
+            _verify_file_reference("[TaskRequest] shared_prefix_ref", data["shared_prefix_ref"], allowed_roots, errors)
 
     if resolved_type in ("ReturnPacket", "ReviewVerdict"):
         if "cache_cohort" in data and data["cache_cohort"] is not None:
@@ -1111,13 +1202,24 @@ def validate_packet(
     return len(errors) == 0, errors, data
 
 
+def _normalize_scope_path(path: str) -> str:
+    norm = path.strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.rstrip("/")
+
+
 def _matches_write_scope(rel_path: str, write_scope: list[str]) -> bool:
-    norm = rel_path.lstrip("./")
+    norm = _normalize_scope_path(rel_path)
+    if not norm:
+        return False
     for entry in write_scope:
-        scope = entry.strip().lstrip("./")
+        if not isinstance(entry, str):
+            continue
+        scope = _normalize_scope_path(entry)
         if not scope:
             continue
-        if norm == scope or norm.startswith(scope.rstrip("/") + "/"):
+        if norm == scope or norm.startswith(scope + "/"):
             return True
     return False
 
@@ -1134,7 +1236,7 @@ def check_scope(
 
     effective_base = base_sha or data["base_sha"]
     write_scope: list[str] = data["write_scope"]
-    diff_cmd = ["git", "-C", str(repo_dir), "diff", "--name-only", effective_base]
+    diff_cmd = ["git", "-C", str(repo_dir), "-c", "core.quotePath=false", "diff", "--name-only", "-z", effective_base]
     if target_revision:
         diff_cmd.append(target_revision)
 
@@ -1143,17 +1245,16 @@ def check_scope(
     except (subprocess.SubprocessError, OSError) as exc:
         return False, [f"git diff failed: {exc}"], {"changed_files": [], "violations": []}
 
-    changed = [line.strip() for line in diff_out.splitlines() if line.strip()]
+    changed = [p for p in diff_out.split("\0") if p]
     if not target_revision:
         try:
             untracked_out = subprocess.check_output(
-                ["git", "-C", str(repo_dir), "ls-files", "--others", "--exclude-standard"],
+                ["git", "-C", str(repo_dir), "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"],
                 stderr=subprocess.PIPE,
                 text=True,
                 timeout=10,
             )
-            for line in untracked_out.splitlines():
-                p = line.strip()
+            for p in untracked_out.split("\0"):
                 if p and p not in changed:
                     changed.append(p)
         except (subprocess.SubprocessError, OSError) as exc:
@@ -1329,7 +1430,7 @@ def main(argv: list[str] | None = None) -> int:
     p_validate = sub.add_parser("validate-packet", help="Validate a CONTRACTS.md JSON envelope and artifact hashes")
     p_validate.add_argument("packet_file", help="Path to JSON envelope file")
     p_validate.add_argument("--type", dest="packet_type", choices=sorted(PACKET_SPECS.keys()), default=None)
-    p_validate.add_argument("--base-dir", default=None, help="Allowed base directory for shared_prefix_ref resolution")
+    p_validate.add_argument("--base-dir", default=None, help="Allowed base directory for shared_prefix_ref and artifact resolution")
     p_validate.add_argument("--log-benchmark", action="store_true", help="Append observation to benchmarks.jsonl")
     add_home(p_validate)
     p_validate.add_argument("--role", default=None)

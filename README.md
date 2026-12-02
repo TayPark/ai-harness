@@ -4,7 +4,7 @@ A single-source-of-truth (SSOT) multi-agent harness and skill library for **Anti
 
 ![TayPark AI Harness Architecture](docs/assets/harness-overview.jpg)
 
-[`harness/`](harness/) holds the cross-host core rules, role contracts, host overrides, and sync/validation CLI ([`harness/scripts/harness.py`](harness/scripts/harness.py)). [`skills/`](skills/) holds every packaged skill (15 packaged locally + 3 pinned upstream = 18 synced skills). Repository-wide checks live in [`scripts/`](scripts/) and [`tests/`](tests/).
+[`harness/`](harness/) holds the cross-host core rules, role contracts, host overrides, and sync/validation CLI ([`harness/scripts/harness.py`](harness/scripts/harness.py)). [`skills/`](skills/) holds every packaged skill (15 packaged locally + 3 lockfile-tracked upstream = 18 synced skills). Repository-wide checks live in [`scripts/`](scripts/) and [`tests/`](tests/).
 
 ## Architecture Overview
 
@@ -125,7 +125,7 @@ For a small, direct implementation request that does not need a formal plan, imp
 
 ### One-command multi-host harness bootstrap (Recommended)
 
-Clone this repository on any machine and run `install.sh` to back up existing host configs (`~/.ai-harness-backups/`, `chmod 700`/`600`), compile shared rules (`harness/core/`, `harness/overrides/`) into Antigravity, Claude Code, and Codex, copy managed role contracts (`harness/roles/`), link packaged and pinned upstream skills, and register a non-blocking `SessionStart` auto-sync hook:
+Clone this repository on any machine and run `install.sh` to back up existing host configs (`~/.ai-harness-backups/`, `chmod 700`/`600`), compile shared rules (`harness/core/`, `harness/overrides/`) into Antigravity, Claude Code, and Codex, copy managed role contracts (`harness/roles/`), link packaged and lockfile-tracked upstream skills (with optional commit SHA pinning in `harness/upstream-skills.lock.json`), and register a non-blocking `SessionStart` auto-sync hook:
 
 ```sh
 git clone git@github.com:TayPark/ai-harness.git ~/repositories/ai-harness

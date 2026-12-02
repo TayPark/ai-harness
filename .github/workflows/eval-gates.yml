@@ -3,12 +3,18 @@ name: Offline Evaluation & Package Gates
 on:
   pull_request:
     paths:
+      - ".github/workflows/eval-gates.yml"
+      - ".gitignore"
       - "AGENTS.md"
       - "CONTRIBUTING.md"
       - "README.md"
+      - "harness/**"
+      - "install.sh"
       - "scripts/**"
       - "skills/**/SKILL.md"
       - "skills/**/PROMPT*.md"
+      - "skills/**/MANIFEST.txt"
+      - "skills/**/agents/**"
       - "skills/**/rubrics/**"
       - "skills/**/schemas/**"
       - "skills/**/scripts/**"
