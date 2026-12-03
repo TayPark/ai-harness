@@ -14,6 +14,15 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
 
 ## Standard JSON Envelopes
 
+Order envelope keys **answer-first, detail-last** for sequential readers (streaming parsers, orchestrator routers, and truncated contexts):
+
+1. **Identity**: `schema_version`, `task_id`
+2. **Decision / Status**: `status`, `verdict`, `stop_reason`, `decision_needed`, `summary`
+3. **Details / Evidence**: `changed_files`, `evidence`, `critical_findings`, `root_cause_hypothesis`, `error_trace_excerpt`
+4. **Data Plane Pointers & Telemetry**: `artifacts`, `cache_cohort`, `cache_metrics`
+
+Emitting decision fields first assumes verification or hidden reasoning completes before final JSON serialization (multi-turn tool loops or reasoning models). For single-shot non-reasoning calls, complete analysis in a separate step before serializing the envelope so the model does not commit to a verdict before inspecting evidence.
+
 ### `TaskRequest` (Orchestrator -> Worker)
 
 ```json
@@ -86,11 +95,11 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
   "task_id": "T-01",
   "failure_type": "logic_fail | scope_violation | interface_mismatch | consent_required | env_blocked",
   "stop_reason": "completed | max_iterations | max_duration | max_tokens | max_cost | two_strike_halt | scope_violation | consent_required | env_blocked",
+  "decision_needed": "Concrete decision required from Orchestrator or HITL",
   "attempts_made": 2,
   "uncommitted_state": "preserved | stashed | reverted",
-  "error_trace_excerpt": "Max 10 lines",
   "root_cause_hypothesis": "Observed root cause",
-  "decision_needed": "Concrete decision required from Orchestrator or HITL"
+  "error_trace_excerpt": "Max 10 lines"
 }
 ```
 
