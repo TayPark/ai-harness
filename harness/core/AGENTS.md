@@ -43,3 +43,4 @@ For single-file, low-risk, authorized tasks, execute directly without multi-agen
 - HITL gates, architecture selection tree, and empirical routing: `{{HOST_ROLES_DIR}}/ROUTING.md`
 - 4-tier memory policy (session state, exact facts, semantic TTL, artifacts): `{{HOST_ROLES_DIR}}/MEMORY.md`
 - Role contracts: `orchestrator.md`, `implementer.md`, `reviewer.md`, `scout.md`
+- Deploy & sync `ai-harness` to `main` (when the user asks to deploy, publish, or sync harness changes from any workspace): run `{{REPO_DIR}}/scripts/deploy-and-sync.py --strategy rebase` (dry-run by default; add `--execute --delete-branch`, or `--strategy squash --message "<msg>" --execute --delete-branch`, only with explicit user consent).

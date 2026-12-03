@@ -21,4 +21,10 @@ Run from the repository root (prefer `.venv/bin/python` when present):
 - Anti-gaming gate: `python3 scripts/check_test_gaming.py --base origin/main`
 - Golden trajectories: `python3 scripts/eval_trajectory.py --fixture tests/fixtures/harness_golden_trajectories.json`
 - Diff whitespace check: `git diff HEAD --check`
-- Deploy & sync to `main` (dry-run by default; requires explicit user consent before `--execute`): `python3 scripts/deploy-and-sync.py --strategy rebase` (or `--strategy squash --message "<msg>"`, add `--execute --delete-branch` when authorized)
+
+## Release and Host Sync Trigger
+
+When the user asks to deploy, publish, merge, rebase, squash, or sync `ai-harness` changes to `main` (for example, "배포하고 sync해"), use `scripts/deploy-and-sync.py` instead of manual git merge/push commands:
+
+- Dry-run (default; runs all verification gates without mutating `main`): `.venv/bin/python scripts/deploy-and-sync.py --strategy rebase`
+- Execute with explicit user consent: `.venv/bin/python scripts/deploy-and-sync.py --strategy rebase --execute --delete-branch` (or `--strategy squash --message "<msg>" --execute --delete-branch`; pass `--allow-gate-edit` only when an audited edit touched a protected gate file).
