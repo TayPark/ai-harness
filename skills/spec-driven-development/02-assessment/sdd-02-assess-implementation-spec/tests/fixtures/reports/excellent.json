@@ -1,6 +1,6 @@
 {
   "skill_version": "1.0.0",
-  "rubric_version": "1.0.0",
+  "rubric_version": "2.0.0",
   "assessment_id": "excellent-prompt",
   "input": {
     "source_id": "excellent-prompt",
@@ -9,10 +9,16 @@
     "source_usable": true
   },
   "policy": {
-    "overall_min": 90,
-    "interface_min": 4,
-    "testability_min": 4,
-    "reproducibility_min": 4
+    "blocking_dimensions": [
+      "clarity",
+      "completeness",
+      "decomposition",
+      "interface_contracts",
+      "implementability",
+      "testability",
+      "reproducibility",
+      "agent_executability"
+    ]
   },
   "requirements": [
     {
@@ -38,9 +44,6 @@
   "dimensions": [
     {
       "dimension_id": "clarity",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -49,15 +52,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "completeness",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -66,15 +68,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "decomposition",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -83,15 +84,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "interface_contracts",
-      "weight": 15,
-      "score": 5,
-      "weighted_score": 15.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -100,15 +100,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "implementability",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -117,15 +116,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "testability",
-      "weight": 15,
-      "score": 5,
-      "weighted_score": 15.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -134,15 +132,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "reproducibility",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -151,15 +148,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "reliability",
-      "weight": 5,
-      "score": 4,
-      "weighted_score": 4.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -168,15 +164,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "ADVISORY",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "observability",
-      "weight": 5,
-      "score": 5,
-      "weighted_score": 5.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -185,15 +180,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "ADVISORY",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "agent_executability",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "Build a local line-count CLI with Python 3.11.9, standard library only. Scope excludes network and persistence. Component C-001 has owner CLI engineer. Input: one UTF-8 file path; output: decimal line count plus newline on stdout. Count logical lines using splitlines(); empty file yields 0. Invalid UTF-8 or unreadable file writes a structured JSON error with run_id and code to stderr and exits 2, with no stdout. Success exits 0. No retries, shared state, concurrency or mutation. OS file reads are the only side effect. Timeout is controlled by the caller. Acceptance: empty input 0, a\\nb input 2, trailing newline adds no extra line, invalid UTF-8 exits 2. Boundary, negative, regression and integration tests run via python -m unittest. Pin container python:3.11.9-slim by a verified digest before release; digest is a release-owned decision, not an assumed value. Developer owns parser and CLI integration, verifier independently runs tests and hands off test evidence. Tools may read only fixture files. Handoff schema: run_id string, exit_code integer, stdout string, stderr string. Verify parser output matches CLI output. Completion requires all fixtures passing and recorded source hash, command, environment and repeat-run results. Diagnostics correlate run_id and file hash without logging contents. File errors propagate without partial result. Repeat-run outputs excluding run_id must match. Feasibility is standard-library-only; verify in pinned environment before release.",
@@ -202,9 +196,11 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     }
   ],
   "components": [
@@ -423,7 +419,7 @@
   "critical_blockers": [],
   "recommendations": [],
   "acceptance_gates": {
-    "overall": true,
+    "all_blocking_dimensions": true,
     "interface_contracts": true,
     "testability": true,
     "reproducibility": true,
@@ -431,7 +427,6 @@
     "component_readiness": true
   },
   "reviewer_disagreements": [],
-  "total_score": 93.0,
   "status": "READY",
   "reassessment": null,
   "run_metadata": {
@@ -465,5 +460,10 @@
   "gate_name": "SPECIFICATION_ASSESSMENT",
   "input_hash": "6ff1e59e4f4768b385828d239a400ce594d472624fc361435bed324bb30ae23b",
   "hash_method": "stdlib-json-v1-no-report_hash",
-  "report_hash": "8f53f728c20f77da47fa1d05cb497392ce80f02fb445308196954521ff008fec"
+  "report_hash": "088b965062416dde97ae15438cd83d09c2c7813eb001a0776f15210ff121827d",
+  "summary_counts": {
+    "passed_count": 10,
+    "failed_blocking_count": 0,
+    "failed_advisory_count": 0
+  }
 }

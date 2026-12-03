@@ -1423,6 +1423,155 @@ class HarnessHardeningTests(unittest.TestCase):
         for entry in lock["skills"]:
             self.assertRegex(entry.get("sha", ""), r"^[0-9a-f]{40}$", entry["name"])
 
+    def test_validate_packet_enforces_sdlc_slice_alignment_and_risk_tier(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp) / "task.json"
+            task = {
+                "schema_version": "1.0",
+                "task_id": "T-01",
+                "role": "implementer",
+                "risk_tier": "T2",
+                "slice_id": "01",
+                "stage_refs": ["REQ-01", "PLAN-01"],
+                "base_sha": "abc123",
+                "consent_ref": "user-approved",
+                "objective": "Implement slice 01",
+                "acceptance_criteria": ["REQ-01 pass_boundary satisfied"],
+                "write_scope": ["harness/core/ROUTING.md"],
+                "verification_commands": ["pytest -q tests"],
+            }
+            tpath.write_text(json.dumps(task), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(tpath)
+            self.assertTrue(ok, errs)
+
+            # Mismatched slice number fails closed
+            task["stage_refs"] = ["REQ-01", "PLAN-02"]
+            tpath.write_text(json.dumps(task), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(tpath)
+            self.assertFalse(ok)
+            self.assertTrue(any("does not match slice_id" in e for e in errs), errs)
+
+            # Invalid risk_tier fails closed
+            task["stage_refs"] = ["REQ-01", "PLAN-01"]
+            task["risk_tier"] = "T4"
+            tpath.write_text(json.dumps(task), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(tpath)
+            self.assertFalse(ok)
+            self.assertTrue(any("invalid risk_tier" in e for e in errs), errs)
+
+            # ReviewVerdict with FAIL alignment slice cannot certify PASS
+            vpath = Path(tmp) / "verdict.json"
+            verdict = {
+                "schema_version": "1.0",
+                "task_id": "T-01",
+                "slice_id": "01",
+                "target_revision": "deadbeef",
+                "reviewer_model": "claude-opus",
+                "independent_verifier": True,
+                "verdict": "PASS",
+                "alignment_slices": [
+                    {
+                        "slice_id": "01",
+                        "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01"],
+                        "status": "FAIL",
+                        "rationale": "IMPL-01 omitted error path from REQ-01",
+                    }
+                ],
+                "critical_findings": [],
+                "non_blocking_notes": [],
+                "checks_run": ["pytest -q tests"],
+            }
+            vpath.write_text(json.dumps(verdict), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(vpath)
+            self.assertFalse(ok)
+            self.assertTrue(any("verdict cannot be PASS" in e for e in errs), errs)
+
+            verdict["verdict"] = "FAIL"
+            vpath.write_text(json.dumps(verdict), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(vpath)
+            self.assertTrue(ok, errs)
+
+    def test_validate_packet_cross_checks_implementer_independence_and_operation_closure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ret_path = Path(tmp) / "return.json"
+            ver_path = Path(tmp) / "verdict.json"
+            ret = {
+                "schema_version": "1.0",
+                "task_id": "T-01",
+                "role": "implementer",
+                "slice_id": "01",
+                "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01"],
+                "model_used": "gemini-4-hydrogen",
+                "session_id": "sess-impl-1",
+                "status": "complete",
+                "target_revision": "deadbeef",
+                "summary": "Implemented slice 01",
+                "changed_files": ["harness/core/ROUTING.md"],
+                "evidence": ["pytest -q tests -> 96 passed"],
+            }
+            ver = {
+                "schema_version": "1.0",
+                "task_id": "T-01",
+                "slice_id": "01",
+                "target_revision": "deadbeef",
+                "reviewer_model": "claude-opus",
+                "reviewer_session_id": "sess-rev-2",
+                "independent_verifier": True,
+                "verdict": "PASS",
+                "critical_findings": [],
+                "non_blocking_notes": [],
+                "checks_run": ["pytest -q tests"],
+            }
+            ret_path.write_text(json.dumps(ret), encoding="utf-8")
+            ver_path.write_text(json.dumps(ver), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(ver_path, implementer_packet=ret_path)
+            self.assertTrue(ok, errs)
+
+            # Same-session self-certification is blocked
+            ver["reviewer_session_id"] = "sess-impl-1"
+            ver_path.write_text(json.dumps(ver), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(ver_path, implementer_packet=ret_path)
+            self.assertFalse(ok)
+            self.assertTrue(any("same-session self-certification blocked" in e for e in errs), errs)
+
+            # Same model without distinct session_id cannot self-certify PASS
+            ver.pop("reviewer_session_id")
+            ver["reviewer_model"] = "gemini-4-hydrogen"
+            ver_path.write_text(json.dumps(ver), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(ver_path, implementer_packet=ret_path)
+            self.assertFalse(ok)
+            self.assertTrue(any("same model without distinct reviewer_session_id" in e for e in errs), errs)
+
+            # OperationClosurePacket enforces observation window, SLO, cost, and OP-nn ref
+            op_path = Path(tmp) / "op_closure.json"
+            op = {
+                "schema_version": "1.0",
+                "task_id": "T-01",
+                "op_slice_id": "01",
+                "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01", "OP-01"],
+                "observation_window_complete": False,
+                "slo_met": True,
+                "cost_within_ceiling": True,
+                "incident_ids": [],
+                "status": "PENDING_OBSERVATION",
+            }
+            op_path.write_text(json.dumps(op), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(op_path)
+            self.assertTrue(ok, errs)
+
+            # Cannot certify PASS while observation_window_complete is False
+            op["status"] = "PASS"
+            op_path.write_text(json.dumps(op), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(op_path)
+            self.assertFalse(ok)
+            self.assertTrue(any("observation_window_complete is false" in e for e in errs), errs)
+
+            # PASS succeeds once observation window completes with SLO and cost met
+            op["observation_window_complete"] = True
+            op_path.write_text(json.dumps(op), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(op_path)
+            self.assertTrue(ok, errs)
+
 
 class _Denied:
     def is_file(self) -> bool:

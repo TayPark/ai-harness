@@ -21,11 +21,16 @@ from common import (
 )
 
 
-def emit(status: str, decision: str | None = None, score: float | None = None, errors: list[str] | None = None) -> None:
+def emit(
+    status: str,
+    decision: str | None = None,
+    counts: dict[str, int] | None = None,
+    errors: list[str] | None = None,
+) -> None:
     print(json.dumps({
         "validation_status": status,
         "decision": decision,
-        "weighted_score": score,
+        "counts": counts,
         "errors": errors or [],
     }, ensure_ascii=False, allow_nan=False))
 
@@ -73,11 +78,11 @@ def main() -> int:
         return 2
 
     evaluator = evaluate_report_v2 if args.report_schema == "v2" else evaluate_report
-    report_errors, score, decision = evaluator(packet, report)
+    report_errors, counts, decision = evaluator(packet, report)
     if report_errors:
         emit("INVALID", errors=report_errors)
         return 1
-    emit("VALID", decision=decision, score=score)
+    emit("VALID", decision=decision, counts=counts)
     return 0
 
 

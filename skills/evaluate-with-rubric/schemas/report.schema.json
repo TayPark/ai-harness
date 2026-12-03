@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "report.schema.json",
-  "title": "ChatGPT Rubric Evaluation Report",
+  "title": "Binary Rubric Evaluation Report",
   "type": "object",
   "additionalProperties": false,
   "required": ["packet_id", "rubric_version", "target_type", "dimensions", "critical_conditions", "summary"],
@@ -17,6 +17,10 @@
       "type": "array",
       "items": {"$ref": "#/$defs/criticalCondition"}
     },
+    "alignment_slices": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/alignmentSlice"}
+    },
     "summary": {"$ref": "#/$defs/summary"}
   },
   "$defs": {
@@ -28,13 +32,13 @@
     "dimension": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "status", "score", "evidence_refs", "rationale"],
+      "required": ["id", "status", "evidence_refs", "rationale"],
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
-        "status": {"enum": ["SCORED", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"]},
-        "score": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 4}, {"type": "null"}]},
+        "status": {"enum": ["PASS", "FAIL", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"]},
         "evidence_refs": {"$ref": "#/$defs/evidenceRefs"},
-        "rationale": {"type": "string", "minLength": 1}
+        "rationale": {"type": "string", "minLength": 1},
+        "slice_id": {"type": "string", "pattern": "^(?:(?:REQ|PLAN|IMPL|VER|OP|SEC)-)?[0-9]{2,}$"}
       }
     },
     "criticalCondition": {
@@ -48,12 +52,31 @@
         "rationale": {"type": "string", "minLength": 1}
       }
     },
+    "alignmentSlice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slice_id", "stage_refs", "status", "evidence_refs", "rationale"],
+      "properties": {
+        "slice_id": {"type": "string", "pattern": "^[0-9]{2,}$"},
+        "stage_refs": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(?:REQ|PLAN|IMPL|VER|OP|SEC)-[0-9]{2,}$"}
+        },
+        "status": {"enum": ["PASS", "FAIL", "INSUFFICIENT_EVIDENCE"]},
+        "evidence_refs": {"$ref": "#/$defs/evidenceRefs"},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    },
     "summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["weighted_score", "decision"],
+      "required": ["passed_count", "failed_blocking_count", "failed_advisory_count", "decision"],
       "properties": {
-        "weighted_score": {"oneOf": [{"type": "number", "minimum": 0, "maximum": 100}, {"type": "null"}]},
+        "passed_count": {"type": "integer", "minimum": 0},
+        "failed_blocking_count": {"type": "integer", "minimum": 0},
+        "failed_advisory_count": {"type": "integer", "minimum": 0},
         "decision": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]}
       }
     }

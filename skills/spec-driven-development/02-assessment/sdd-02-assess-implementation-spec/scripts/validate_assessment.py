@@ -9,13 +9,28 @@ import sys
 from decimal import Decimal
 from jsonschema import Draft202012Validator, FormatChecker
 ROOT = Path(__file__).resolve().parents[1]
-DIMENSIONS = dict(zip(['clarity','completeness','decomposition','interface_contracts','implementability','testability','reproducibility','reliability','observability','agent_executability'], [10,10,10,15,10,15,10,5,5,10]))
-DEFAULT_POLICY = dict(overall_min=90, interface_min=4, testability_min=4, reproducibility_min=4)
+DIMENSIONS = [
+    'clarity', 'completeness', 'decomposition', 'interface_contracts', 'implementability',
+    'testability', 'reproducibility', 'reliability', 'observability', 'agent_executability',
+]
+MANDATORY_BLOCKING = {'interface_contracts', 'testability', 'reproducibility'}
+DEFAULT_BLOCKING = [
+    'clarity', 'completeness', 'decomposition', 'interface_contracts',
+    'implementability', 'testability', 'reproducibility', 'agent_executability',
+]
+DEFAULT_POLICY = dict(blocking_dimensions=DEFAULT_BLOCKING)
 ASSIGNMENTS = [('A','C'),('A','B'),('A','C'),('B','A'),('A','B'),('B','C'),('B','C'),('B','A'),('C','B'),('C','A')]
 def gates(report):
-    scores={d['dimension_id']: d['score'] for d in report['dimensions']}
-    p=report['policy']
-    return dict(overall=report['total_score']>=p['overall_min'], interface_contracts=scores['interface_contracts']>=p['interface_min'], testability=scores['testability']>=p['testability_min'], reproducibility=scores['reproducibility']>=p['reproducibility_min'], critical_blockers=not report['critical_blockers'], component_readiness=all(all(c[k]['status']=='SPECIFIED' and c[k]['value'] for k in ('owner','acceptance_criteria')) for c in report['components']))
+    verdicts={d['dimension_id']: d['verdict'] for d in report['dimensions']}
+    blocking=set(report['policy']['blocking_dimensions']) | MANDATORY_BLOCKING
+    return dict(
+        all_blocking_dimensions=all(verdicts.get(k)=='PASS' for k in blocking),
+        interface_contracts=verdicts.get('interface_contracts')=='PASS',
+        testability=verdicts.get('testability')=='PASS',
+        reproducibility=verdicts.get('reproducibility')=='PASS',
+        critical_blockers=not report['critical_blockers'],
+        component_readiness=all(all(c[k]['status']=='SPECIFIED' and c[k]['value'] for k in ('owner','acceptance_criteria')) for c in report['components']),
+    )
 def status(report, results):
     if not report['input']['source_usable'] or any(f['severity']=='CRITICAL' and not f['resolved'] and f['external_decision'] for f in report['findings']):
         return 'BLOCKED'
@@ -359,13 +374,22 @@ def validate(report, source=None):
     def check(condition,message):
         if not condition: errors.append(message)
     dims=report['dimensions']; check([d['dimension_id'] for d in dims]==list(DIMENSIONS),'dimension uniqueness/order')
+    blocking_set=set(report['policy']['blocking_dimensions'])
+    check(MANDATORY_BLOCKING<=blocking_set,'policy blocking_dimensions must include interface_contracts, testability, reproducibility')
+    passed_count=0; failed_blocking_count=0; failed_advisory_count=0
     for d in dims:
-        check(d['weight']==DIMENSIONS[d['dimension_id']], 'incorrect dimension weight')
-        check(Decimal(str(d['weighted_score']))==Decimal(d['weight'])*d['score']/5,'weighted arithmetic')
+        expected_sev='BLOCKING' if d['dimension_id'] in blocking_set else 'ADVISORY'
+        check(d['severity']==expected_sev, 'dimension severity mismatch with policy')
         check(bool(d['evidence']) or bool(d['evidence_gaps']),'missing dimension evidence')
-        for cap in d['score_caps']: check(d['score']<=cap['maximum'],'score cap exceeded')
-    check(sum(d['weight'] for d in dims)==100,'weight sum')
-    check(Decimal(str(report['total_score']))==sum(Decimal(str(d['weighted_score'])) for d in dims),'total arithmetic')
+        if d['verdict']=='PASS':
+            check(not d['boundary_violations'],'PASS dimension must not have boundary_violations')
+            passed_count+=1
+        else:
+            check(bool(d['boundary_violations']),'FAIL dimension must record boundary_violations')
+            if d['severity']=='BLOCKING': failed_blocking_count+=1
+            else: failed_advisory_count+=1
+    expected_counts=dict(passed_count=passed_count,failed_blocking_count=failed_blocking_count,failed_advisory_count=failed_advisory_count)
+    check(report['summary_counts']==expected_counts,'summary_counts mismatch')
     check(canonical_report_hash(report)==report['report_hash'],'canonical report hash')
     ids={}
     for collection,key in [('requirements','requirement_id'),('components','component_id'),('findings','finding_id'),('integration_gaps','gap_id'),('recommendations','recommendation_id')]:
@@ -392,16 +416,16 @@ def validate(report, source=None):
         check([r['requirement_id'] for r in report['requirement_links']]==requirement_ids,'requirement_links do not cover report requirement registry')
     expected={f['finding_id'] for f in report['findings'] if f['severity']=='CRITICAL' and not f['resolved']}
     check(set(report['critical_blockers'])==expected and len(report['critical_blockers'])==len(expected),'critical blocker mismatch')
-    scores={d['dimension_id']:d for d in dims}
-    caps={}
+    by_dim={d['dimension_id']:d for d in dims}
+    forced_fails=set()
     for c in report['components']:
-        if c['critical'] and any(c[k]['status']=='UNSPECIFIED' for k in ('inputs','outputs')): caps['interface_contracts']=3
-        if c['critical'] and any(c[k]['status']=='UNSPECIFIED' for k in ('owner','integration_boundaries')): caps['agent_executability']=3
-    for key, maximum in caps.items(): check(scores[key]['score']<=maximum and bool(scores[key]['score_caps']),'mandatory contract cap')
+        if c['critical'] and any(c[k]['status']=='UNSPECIFIED' for k in ('inputs','outputs')): forced_fails.add('interface_contracts')
+        if c['critical'] and any(c[k]['status']=='UNSPECIFIED' for k in ('owner','integration_boundaries')): forced_fails.add('agent_executability')
+    for key in forced_fails: check(by_dim[key]['verdict']=='FAIL' and bool(by_dim[key]['boundary_violations']),'mandatory contract boundary violation '+key)
     # Evidence gaps are explicit machine-checkable absence declarations.
-    absence_caps={'NO_OBJECTIVE_ACCEPTANCE':('testability',3),'NO_REPRODUCIBILITY_CONTROLS':('reproducibility',3),'CRITICAL_CONTRADICTION':('clarity',2)}
-    for token,(key,maximum) in absence_caps.items():
-        if any(token in gap for d in dims for gap in d['evidence_gaps']): check(scores[key]['score']<=maximum and bool(scores[key]['score_caps']),'mandatory absence cap '+token)
+    absence_fails={'NO_OBJECTIVE_ACCEPTANCE':'testability','NO_REPRODUCIBILITY_CONTROLS':'reproducibility','CRITICAL_CONTRADICTION':'clarity'}
+    for token,key in absence_fails.items():
+        if any(token in gap for d in dims for gap in d['evidence_gaps']): check(by_dim[key]['verdict']=='FAIL' and bool(by_dim[key]['boundary_violations']),'mandatory absence boundary violation '+token)
     results=gates(report); check(results==report['acceptance_gates'],'gate mismatch'); check(report['status']==status(report,results),'status mismatch')
     meta=report['run_metadata']; check(set(meta['used_capabilities'])<=set(meta['available_capabilities']),'unavailable capability claimed')
     if meta['subagents_used']: check('subagents' in meta['used_capabilities'],'subagent capability claim')
@@ -419,7 +443,7 @@ def validate(report, source=None):
         check(report['input']['source_hash']==source_digest,'source hash mismatch')
         check(report['input_hash']==source_digest,'input hash mismatch')
         check(bool(source.strip())==report['input']['source_usable'],'source usability mismatch')
-    return dict(passed=['schema','arithmetic','gates','references','capabilities','caps'] if not errors else ['schema'],failed=errors,unverified=unverified)
+    return dict(passed=['schema','boundaries','gates','references','capabilities'] if not errors else ['schema'],failed=errors,unverified=unverified)
 def main():
     parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('--report',required=True,type=Path); parser.add_argument('--source',type=Path)
     args=parser.parse_args()

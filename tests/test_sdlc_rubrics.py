@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the canonical SDLC stage rubric and its normative T1-T3 gate evaluator."""
+"""Verify the canonical binary SDLC stage rubric and its normative T1-T3 gate evaluator."""
 
 from __future__ import annotations
 
@@ -40,7 +40,6 @@ def build_stage_report(
     rubric: dict,
     stage: str,
     risk_tier: str,
-    scores: dict[str, int | None] | None = None,
     statuses: dict[str, str] | None = None,
     hf_overrides: dict[str, str] | None = None,
     *,
@@ -48,22 +47,20 @@ def build_stage_report(
     observation_window_complete: bool = True,
     human_signoff: bool | None = None,
     exceptions: list[dict] | None = None,
+    alignment_slices: list[dict] | None = None,
 ) -> dict:
-    scores = scores or {}
     statuses = statuses or {}
     hf_overrides = hf_overrides or {}
     spec = rubric["target_types"][stage]
     dims = []
     for dim in spec["dimensions"]:
         ident = dim["id"]
-        st = statuses.get(ident, "SCORED")
-        sc = None if st != "SCORED" else scores.get(ident, 3)
+        st = statuses.get(ident, "PASS")
         dims.append(
             {
                 "id": ident,
                 "status": st,
-                "score": sc,
-                "evidence_ids": ["E0001"] if st == "SCORED" else [],
+                "evidence_ids": ["E0001"] if st in ("PASS", "FAIL") else [],
                 "rationale": f"Evidence for {ident}.",
             }
         )
@@ -80,7 +77,7 @@ def build_stage_report(
             }
         )
     report: dict = {
-        "schema_version": "2.0",
+        "schema_version": "3.0",
         "stage": stage,
         "risk_tier": risk_tier,
         "stale": stale,
@@ -92,11 +89,13 @@ def build_stage_report(
     }
     if human_signoff is not None:
         report["human_signoff"] = human_signoff
+    if alignment_slices is not None:
+        report["alignment_slices"] = alignment_slices
     return report
 
 
 def as_overlay(report: dict) -> dict:
-    """Convert a fixture to the generic evaluate-with-chatgpt report format."""
+    """Convert a fixture to the generic evaluate-with-rubric report format."""
     del report["schema_version"], report["evidence_records"], report["risk_tier"]
     report["target_type"] = report.pop("stage")
     for entry in report["dimensions"] + report["critical_conditions"]:
@@ -125,12 +124,13 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
     def test_canonical_rubric_is_valid_and_covers_all_stages(self) -> None:
         self.assertTrue(CANONICAL_RUBRIC.is_file(), f"missing canonical rubric: {CANONICAL_RUBRIC}")
         self.assertEqual([], common.validate_rubric(self.rubric))
+        self.assertEqual("binary", self.rubric["evaluation_mode"])
         self.assertEqual(
             {"requirement", "implementation", "verification", "operation"},
             set(self.rubric["target_types"]),
         )
 
-    def test_no_duplicate_sdlc_rubric_in_evaluate_with_chatgpt(self) -> None:
+    def test_no_duplicate_sdlc_rubric_in_evaluate_with_rubric(self) -> None:
         self.assertFalse(
             DUPLICATE_RUBRIC.exists(),
             f"duplicate rubric copy should not exist: {DUPLICATE_RUBRIC}",
@@ -146,7 +146,6 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
             for trigger in range(hard_fail_count + 1):
                 with self.subTest(stage=stage, trigger=trigger):
                     report = build_stage_report(self.rubric, stage, "T2")
-                    report["dimensions"][0]["score"] = 4
                     if trigger:
                         report["critical_conditions"][trigger - 1]["status"] = "TRIGGERED"
                     canonical = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
@@ -181,58 +180,37 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
                     self.assertEqual("INVALID", result["validation_status"])
                     self.assertTrue(any("unknown" in error for error in result["errors"]), result)
 
-    def test_t2_verification_all_threes_fails_80_threshold(self) -> None:
-        report = build_stage_report(self.rubric, "verification", "T2")
-        result = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
-        self.assertEqual("VALID", result["validation_status"])
-        self.assertEqual(75.0, result["weighted_score"])
-        self.assertEqual(80.0, result["threshold"])
-        self.assertEqual("FAIL", result["decision"])
+    def test_tier_blocking_escalation_from_t1_to_t3(self) -> None:
+        # I7 is advisory at T1 and T2, blocking at T3.
+        for tier, expected in (("T1", "PASS"), ("T2", "PASS"), ("T3", "FAIL")):
+            with self.subTest(dim="I7", tier=tier):
+                report = build_stage_report(
+                    self.rubric,
+                    "implementation",
+                    tier,
+                    statuses={"i7_reviewability_handoff": "FAIL"},
+                    human_signoff=True if tier == "T3" else None,
+                )
+                result = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
+                self.assertEqual("VALID", result["validation_status"])
+                self.assertEqual(expected, result["decision"])
 
-    def test_t2_verification_reaches_80_and_passes(self) -> None:
-        report = build_stage_report(
-            self.rubric,
-            "verification",
-            "T2",
-            scores={"v1_coverage_oracle_validity": 4},
-        )
-        result = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
-        self.assertEqual("VALID", result["validation_status"])
-        self.assertEqual(80.0, result["weighted_score"])
-        self.assertEqual("PASS", result["decision"])
+        # V7 is advisory at T1, blocking at T2 and T3.
+        for tier, expected in (("T1", "PASS"), ("T2", "FAIL"), ("T3", "FAIL")):
+            with self.subTest(dim="V7", tier=tier):
+                report = build_stage_report(
+                    self.rubric,
+                    "verification",
+                    tier,
+                    statuses={"v7_defect_disposition_preflight_signoff": "FAIL"},
+                    human_signoff=True if tier == "T3" else None,
+                )
+                result = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
+                self.assertEqual("VALID", result["validation_status"])
+                self.assertEqual(expected, result["decision"])
 
-    def test_t2_critical_dimension_floor_blocks_high_weighted_score(self) -> None:
-        report = build_stage_report(
-            self.rubric,
-            "verification",
-            "T2",
-            scores={
-                "v1_coverage_oracle_validity": 4,
-                "v2_functional_integration_compatibility": 4,
-                "v3_performance_resilience_data_quality": 4,
-                "v4_security_abuse_resistance": 2,
-                "v5_test_independence_reliability": 4,
-                "v6_artifact_provenance_config_parity": 4,
-                "v7_defect_disposition_preflight_signoff": 4,
-            },
-        )
-        result = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
-        self.assertEqual("VALID", result["validation_status"])
-        self.assertGreater(result["weighted_score"], 85.0)
-        self.assertEqual("FAIL", result["decision"])
-
-    def test_t3_verification_requires_85_two_critical_fours_and_human_signoff(self) -> None:
-        # 85.0 weighted score with two critical 4s (V1=20, V2=20 -> +40 points = 85.0)
-        report = build_stage_report(
-            self.rubric,
-            "verification",
-            "T3",
-            scores={
-                "v1_coverage_oracle_validity": 4,
-                "v2_functional_integration_compatibility": 4,
-            },
-            human_signoff=False,
-        )
+    def test_t3_verification_requires_human_signoff(self) -> None:
+        report = build_stage_report(self.rubric, "verification", "T3", human_signoff=False)
         res_no_signoff = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
         self.assertEqual("INCONCLUSIVE", res_no_signoff["decision"])
 
@@ -240,21 +218,32 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
         res_signed = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
         self.assertEqual("PASS", res_signed["decision"])
 
-        # Only one critical 4 (V1=20) + non-critical V3=15 + V7=10 => 86.25% but <2 critical 4s -> FAIL
-        one_crit = build_stage_report(
+    def test_alignment_slices_validate_numbered_stage_refs_and_block_on_fail(self) -> None:
+        report = build_stage_report(
             self.rubric,
-            "verification",
-            "T3",
-            scores={
-                "v1_coverage_oracle_validity": 4,
-                "v3_performance_resilience_data_quality": 4,
-                "v7_defect_disposition_preflight_signoff": 4,
-            },
-            human_signoff=True,
+            "implementation",
+            "T2",
+            alignment_slices=[
+                {
+                    "slice_id": "01",
+                    "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01"],
+                    "status": "PASS",
+                    "evidence_ids": ["E0001"],
+                    "rationale": "REQ-01 aligns with PLAN-01 and IMPL-01.",
+                }
+            ],
         )
-        self.assertEqual("FAIL", sdlc_gate.evaluate_sdlc_report(one_crit, self.rubric)["decision"])
+        self.assertEqual("PASS", sdlc_gate.evaluate_sdlc_report(report, self.rubric)["decision"])
 
-    def test_operation_pending_observation_and_baseline_floor_precedence(self) -> None:
+        report["alignment_slices"][0]["status"] = "FAIL"
+        self.assertEqual("FAIL", sdlc_gate.evaluate_sdlc_report(report, self.rubric)["decision"])
+
+        report["alignment_slices"][0]["stage_refs"] = ["REQ-01", "PLAN-02"]
+        invalid = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
+        self.assertEqual("INVALID", invalid["validation_status"])
+        self.assertTrue(any("does not match slice number 01" in e for e in invalid["errors"]))
+
+    def test_operation_pending_observation_and_baseline_fail_precedence(self) -> None:
         report = build_stage_report(
             self.rubric,
             "operation",
@@ -265,13 +254,15 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
         res = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
         self.assertEqual("PENDING_OBSERVATION", res["decision"])
 
-        # Baseline O2 floor failure overrides PENDING_OBSERVATION with FAIL
+        # Baseline O2 failure overrides PENDING_OBSERVATION with FAIL
         report_bad_o2 = build_stage_report(
             self.rubric,
             "operation",
             "T2",
-            scores={"o2_observability_alert_effectiveness": 2},
-            statuses={"o1_reliability_slo_dora_health": "INSUFFICIENT_EVIDENCE"},
+            statuses={
+                "o1_reliability_slo_dora_health": "INSUFFICIENT_EVIDENCE",
+                "o2_observability_alert_effectiveness": "FAIL",
+            },
             observation_window_complete=False,
         )
         self.assertEqual("FAIL", sdlc_gate.evaluate_sdlc_report(report_bad_o2, self.rubric)["decision"])
@@ -285,25 +276,6 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
             stale=True,
         )
         self.assertEqual("STALE", sdlc_gate.evaluate_sdlc_report(report, self.rubric)["decision"])
-
-    def test_early_fail_when_max_achievable_below_threshold(self) -> None:
-        report = build_stage_report(
-            self.rubric,
-            "requirement",
-            "T1",
-            scores={
-                "r1_problem_outcomes_scope": 2,
-                "r2_behavioral_acceptance_criteria": 2,
-                "r3_nfr_data_compatibility": 2,
-                "r4_feasibility_dependencies": 2,
-                "r5_security_privacy_safety": 2,
-            },
-            statuses={"r6_traceability_change_control": "INSUFFICIENT_EVIDENCE"},
-        )
-        # Scored: 2*80 + 3*10 = 190; max for R6(10) = 40 -> 230/400 = 57.5 < 75.0 -> early FAIL
-        res = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
-        self.assertEqual("FAIL", res["decision"])
-        self.assertLess(res["max_achievable_score"], 75.0)
 
     def test_conditional_optional_not_applicable_requires_exception(self) -> None:
         for stage, short_id, slug in OPTIONAL_DIMENSIONS:
@@ -328,7 +300,7 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
                     result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
                     self.assertEqual("PASS", result["decision"], result)
 
-    def test_malformed_exceptions_invalidate_even_scored_reports(self) -> None:
+    def test_malformed_exceptions_invalidate_even_passing_reports(self) -> None:
         report = build_stage_report(self.rubric, "implementation", "T2")
         approval = {"target_id": "I6", "approved_by": "lead", "expires_at": FUTURE}
         for exceptions in (None, {}, "invalid", [None], [False]):
@@ -362,19 +334,16 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
                 self.assertEqual("PASS", result["decision"], result)
 
     def test_v7_waivers_and_profile_exclusions_are_validated_with_stage_and_expiry_bounds(self) -> None:
-        # Verification accepts V7 waivers (short ID, slug, scoped ID) and stage-3 profile exclusions.
         for target_id in ("V7", "v7_defect_disposition_preflight_signoff", "V7:DEF-104", "A3", "A3:rag", "D3:reconciliation", "S3"):
             with self.subTest(stage="verification", target_id=target_id):
                 report = build_stage_report(
                     self.rubric, "verification", "T2",
-                    scores={"v1_coverage_oracle_validity": 4},
                     exceptions=[{"target_id": target_id, "approved_by": "rel-mgr", "expires_at": FUTURE}],
                 )
                 result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
                 self.assertEqual("VALID", result["validation_status"], result)
                 self.assertEqual("PASS", result["decision"], result)
 
-        # Requirement accepts lifecycle profile exclusions (A1-A4, D1-D4, S1-S4); other stages accept their own stage number.
         for stage, target_id in (
             ("requirement", "A3:rag"),
             ("requirement", "D2:idempotency"),
@@ -396,10 +365,8 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
                 self.assertEqual("VALID", result["validation_status"], result)
                 self.assertEqual("PASS", result["decision"], result)
 
-        # V7 waiver NEVER allows marking mandatory V7 as NOT_APPLICABLE.
         v7_na = build_stage_report(
             self.rubric, "verification", "T2",
-            scores={"v1_coverage_oracle_validity": 4},
             statuses={"v7_defect_disposition_preflight_signoff": "NOT_APPLICABLE"},
             exceptions=[{"target_id": "V7", "approved_by": "rel-mgr", "expires_at": FUTURE}],
         )
@@ -407,19 +374,16 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
         self.assertEqual("INVALID", res_v7_na["validation_status"])
         self.assertTrue(any("mandatory dimension" in error for error in res_v7_na["errors"]), res_v7_na)
 
-        # Expired V7 waivers and profile exclusions fail closed as INVALID.
         for stage, target_id in (("verification", "V7:DEF-104"), ("requirement", "A3:rag")):
             with self.subTest(expired_stage=stage, target_id=target_id):
                 report = build_stage_report(
                     self.rubric, stage, "T2",
-                    scores={"v1_coverage_oracle_validity": 4} if stage == "verification" else None,
                     exceptions=[{"target_id": target_id, "approved_by": "lead", "expires_at": NOW}],
                 )
                 result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, now=NOW)
                 self.assertEqual("INVALID", result["validation_status"])
                 self.assertTrue(any("expired" in error for error in result["errors"]), result)
 
-        # Mandatory dimensions, non-waivable hard-fails, and wrong-stage profile controls remain rejected.
         for stage, bad_target in (
             ("requirement", "R1"),
             ("requirement", "R-HF01"),
@@ -499,7 +463,7 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 report = as_overlay(build_stage_report(self.rubric, "verification", "T2"))
                 if marker == "schema_version":
-                    report[marker] = "2.0"
+                    report[marker] = "3.0"
                 elif marker != "T3":
                     report[marker][-1]["evidence_ids"] = report[marker][-1].pop("evidence_refs")
                 result = sdlc_gate.evaluate_sdlc_report(
@@ -532,7 +496,6 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
                 for bad in ([""], [" "], [1], [{}], "E0001", {}, None, ["unregistered"]):
                     with self.subTest(entries=entries, key=key, bad=bad):
                         report = build_stage_report(self.rubric, "implementation", "T2")
-                        # A valid primary evidence_ids array cannot hide a bad evidence_refs array.
                         report[entries][0][key] = bad
                         result = sdlc_gate.evaluate_sdlc_report(report, self.rubric)
                         self.assertEqual("INVALID", result["validation_status"])
@@ -549,13 +512,80 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
         result = sdlc_gate.evaluate_sdlc_report(report, self.rubric, risk_tier_override="T2")
         self.assertEqual("INVALID", result["validation_status"])
 
-    def test_cli_overlay_rejects_chatgpt_t2_verification_75_report(self) -> None:
-        report = as_overlay(build_stage_report(self.rubric, "verification", "T2"))
+    def test_cli_overlay_rejects_t2_verification_v7_fail(self) -> None:
+        report = as_overlay(
+            build_stage_report(
+                self.rubric,
+                "verification",
+                "T2",
+                statuses={"v7_defect_disposition_preflight_signoff": "FAIL"},
+            )
+        )
         code, payload = run_gate_cli(report, "--stage", "verification", "--risk-tier", "T2", "--strict-pass")
         self.assertEqual(1, code)
         self.assertEqual("VALID", payload["validation_status"])
         self.assertEqual("FAIL", payload["decision"])
-        self.assertEqual(75.0, payload["weighted_score"])
+        self.assertEqual(1, payload["counts"]["failed_blocking_count"])
+
+    def test_all_sdlc_dimensions_and_critical_conditions_declare_explicit_boundaries(self) -> None:
+        for stage, spec in self.rubric["target_types"].items():
+            with self.subTest(stage=stage):
+                for dim in spec["dimensions"]:
+                    self.assertIn(dim["severity"], ("BLOCKING", "ADVISORY"))
+                    self.assertTrue(dim["pass_boundary"].strip())
+                    self.assertTrue(dim["fail_boundary"].strip())
+                    self.assertTrue(dim["edge_cases"])
+                for cond in spec["critical_conditions"]:
+                    self.assertTrue(cond["trigger_boundary"].strip())
+                    self.assertTrue(cond["clear_boundary"].strip())
+
+    def test_fail_dominates_insufficient_evidence_on_non_observation_dimensions(self) -> None:
+        incomplete = build_stage_report(
+            self.rubric,
+            "requirement",
+            "T2",
+            statuses={"r2_behavioral_acceptance_criteria": "INSUFFICIENT_EVIDENCE"},
+        )
+        res_inc = sdlc_gate.evaluate_sdlc_report(incomplete, self.rubric)
+        self.assertEqual("VALID", res_inc["validation_status"])
+        self.assertEqual("INCONCLUSIVE", res_inc["decision"])
+
+        both = build_stage_report(
+            self.rubric,
+            "requirement",
+            "T2",
+            statuses={
+                "r2_behavioral_acceptance_criteria": "INSUFFICIENT_EVIDENCE",
+                "r5_security_privacy_safety": "FAIL",
+            },
+        )
+        res_fail = sdlc_gate.evaluate_sdlc_report(both, self.rubric)
+        self.assertEqual("VALID", res_fail["validation_status"])
+        self.assertEqual("FAIL", res_fail["decision"])
+
+    def test_alignment_slice_insufficient_evidence_and_missing_evidence_refs(self) -> None:
+        inc_report = build_stage_report(
+            self.rubric,
+            "verification",
+            "T2",
+            alignment_slices=[
+                {
+                    "slice_id": "01",
+                    "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01"],
+                    "status": "INSUFFICIENT_EVIDENCE",
+                    "evidence_ids": [],
+                    "rationale": "VER-01 output missing from packet.",
+                }
+            ],
+        )
+        res_inc = sdlc_gate.evaluate_sdlc_report(inc_report, self.rubric)
+        self.assertEqual("VALID", res_inc["validation_status"])
+        self.assertEqual("INCONCLUSIVE", res_inc["decision"])
+
+        inc_report["alignment_slices"][0]["status"] = "PASS"
+        res_inv = sdlc_gate.evaluate_sdlc_report(inc_report, self.rubric)
+        self.assertEqual("INVALID", res_inv["validation_status"])
+        self.assertTrue(any("must cite evidence" in e for e in res_inv["errors"]))
 
 
 if __name__ == "__main__":

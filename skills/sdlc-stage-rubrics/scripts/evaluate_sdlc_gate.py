@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate normative T1-T3 SDLC stage gates against rubrics/sdlc-stages.json."""
+"""Evaluate normative binary T1-T3 SDLC stage gates against rubrics/sdlc-stages.json."""
 
 from __future__ import annotations
 
@@ -14,11 +14,7 @@ from typing import Any
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RUBRIC_PATH = SKILL_ROOT / "rubrics" / "sdlc-stages.json"
 
-STAGE_THRESHOLDS: dict[str, dict[str, float]] = {
-    "T1": {"requirement": 75.0, "implementation": 75.0, "verification": 75.0, "operation": 75.0},
-    "T2": {"requirement": 75.0, "implementation": 75.0, "verification": 80.0, "operation": 75.0},
-    "T3": {"requirement": 80.0, "implementation": 80.0, "verification": 85.0, "operation": 80.0},
-}
+VALID_RISK_TIERS = ("T1", "T2", "T3")
 
 STAGE_ID_ALIASES = {
     "requirement": {
@@ -107,16 +103,18 @@ CRITICAL_DIMENSIONS: dict[str, set[str]] = {
     },
 }
 
+# T2 Standard adds core operational/engineering dimensions as blocking; only advisory tail dims remain non-blocking.
+T2_ADVISORY_ONLY_DIMS: dict[str, set[str]] = {
+    "requirement": {"r7_delivery_cost_operational_constraints"},
+    "implementation": {"i7_reviewability_handoff"},
+    "verification": set(),  # All V1-V7 are blocking at T2 Verification.
+    "operation": {"o7_learning_corrective_closure"},
+}
+
 OPERATION_OBSERVATION_ONLY_DIMS = {
     "o1_reliability_slo_dora_health",
     "o6_capacity_cost_degradation",
     "o7_learning_corrective_closure",
-}
-OPERATION_PREWINDOW_BASELINE_DIMS = {
-    "o2_observability_alert_effectiveness",
-    "o3_incident_response_recovery",
-    "o4_deployment_safety_drift_dr",
-    "o5_continuous_security_compliance",
 }
 CONDITIONAL_OPTIONAL_DIMS = {
     "i6_deployment_migration_recovery",
@@ -130,8 +128,9 @@ STAGE_PROFILE_DIGITS = {
 }
 _PROFILE_SUB_RE = r"(?:[.:][A-Za-z0-9][A-Za-z0-9._-]{0,63})?"
 _V7_WAIVER_ID_RE = re.compile(r"^V7:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_STAGE_REF_RE = re.compile(r"^(REQ|PLAN|IMPL|VER|OP|SEC)-([0-9]{2,})$")
 
-VALID_DIM_STATUSES = {"SCORED", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"}
+VALID_DIM_STATUSES = {"PASS", "FAIL", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"}
 VALID_GATE_STATUSES = {"CLEAR", "TRIGGERED", "UNKNOWN", "INSUFFICIENT_EVIDENCE", "NOT_APPLICABLE"}
 
 
@@ -153,6 +152,14 @@ def _nonempty_string(value: Any) -> bool:
 
 def _canonical_id(value: Any, aliases: dict[str, str]) -> str | None:
     return aliases.get(value, value) if _nonempty_string(value) else None
+
+
+def _is_blocking_for_tier(stage: str, risk_tier: str, dim_id: str) -> bool:
+    if risk_tier == "T3":
+        return True
+    if risk_tier == "T2":
+        return dim_id not in T2_ADVISORY_ONLY_DIMS[stage]
+    return dim_id in CRITICAL_DIMENSIONS[stage]
 
 
 def _validate_evidence_refs(
@@ -270,6 +277,52 @@ def _approved_exception_targets(
     return targets
 
 
+def _validate_alignment_slices(
+    slices: Any,
+    registry: set[str] | None,
+    errors: list[str],
+) -> tuple[list[str], list[str]]:
+    failed: list[str] = []
+    incomplete: list[str] = []
+    if not isinstance(slices, list):
+        errors.append("alignment_slices must be a list")
+        return failed, incomplete
+    seen: set[str] = set()
+    for entry in slices:
+        if not isinstance(entry, dict):
+            errors.append("each alignment_slices entry must be an object")
+            continue
+        slice_id = entry.get("slice_id")
+        if not isinstance(slice_id, str) or not re.fullmatch(r"[0-9]{2,}", slice_id) or slice_id in seen:
+            errors.append(f"invalid or duplicate alignment slice_id: {slice_id}")
+            continue
+        seen.add(slice_id)
+        stage_refs = entry.get("stage_refs")
+        if not isinstance(stage_refs, list) or len(stage_refs) < 2 or len(stage_refs) != len(set(stage_refs)):
+            errors.append(f"alignment slice {slice_id} stage_refs must contain at least 2 unique stage references")
+        else:
+            for ref in stage_refs:
+                match = _STAGE_REF_RE.fullmatch(ref) if isinstance(ref, str) else None
+                if not match:
+                    errors.append(f"alignment slice {slice_id} has invalid stage_ref: {ref}")
+                elif match.group(2) != slice_id:
+                    errors.append(f"alignment slice {slice_id} stage_ref {ref} does not match slice number {slice_id}")
+        refs = _validate_evidence_refs(entry, f"alignment_slice {slice_id}", registry, errors)
+        status = entry.get("status")
+        if status == "PASS":
+            if not refs:
+                errors.append(f"alignment_slice {slice_id} PASS must cite evidence")
+        elif status == "FAIL":
+            if not refs:
+                errors.append(f"alignment_slice {slice_id} FAIL must cite evidence")
+            failed.append(slice_id)
+        elif status == "INSUFFICIENT_EVIDENCE":
+            incomplete.append(slice_id)
+        else:
+            errors.append(f"alignment_slice {slice_id} has invalid status: {status}")
+    return failed, incomplete
+
+
 def evaluate_sdlc_report(
     report: dict[str, Any],
     rubric: dict[str, Any],
@@ -282,7 +335,7 @@ def evaluate_sdlc_report(
     stateless_exemption_override: bool = False,
     now: str | datetime | None = None,
 ) -> dict[str, Any]:
-    """Compute normative T1-T3 SDLC stage decision and contract errors."""
+    """Compute normative binary T1-T3 SDLC stage decision and contract errors."""
     errors: list[str] = []
     reasons: list[str] = []
 
@@ -293,23 +346,19 @@ def evaluate_sdlc_report(
             "decision": None,
             "stage": stage,
             "risk_tier": risk_tier_override or report.get("risk_tier"),
-            "threshold": None,
-            "weighted_score": None,
-            "max_achievable_score": None,
+            "counts": None,
             "reasons": [],
             "errors": [f"unsupported or missing SDLC stage: {stage}"],
         }
 
     risk_tier = risk_tier_override or report.get("risk_tier")
-    if risk_tier not in STAGE_THRESHOLDS:
+    if risk_tier not in VALID_RISK_TIERS:
         return {
             "validation_status": "INVALID",
             "decision": None,
             "stage": stage,
             "risk_tier": risk_tier,
-            "threshold": None,
-            "weighted_score": None,
-            "max_achievable_score": None,
+            "counts": None,
             "reasons": [],
             "errors": [f"risk_tier must be one of T1, T2, T3; got {risk_tier!r}"],
         }
@@ -318,8 +367,6 @@ def evaluate_sdlc_report(
     expected_dims = {d["id"]: d for d in stage_spec["dimensions"]}
     expected_hfs = {c["id"]: c for c in stage_spec["critical_conditions"]}
     aliases = STAGE_ID_ALIASES[stage]
-    critical_set = set(CRITICAL_DIMENSIONS[stage])
-    threshold = STAGE_THRESHOLDS[risk_tier][stage]
 
     stale = bool(stale_override if stale_override is not None else report.get("stale", False))
     obs_complete = (
@@ -412,18 +459,13 @@ def evaluate_sdlc_report(
     if missing_hfs:
         errors.append(f"missing critical_conditions for stage {stage}: {missing_hfs}")
 
-    # Validate dimension entries and collect scoring state
-    scored_num = 0
-    scored_weight = 0
-    applicable_weight = 0
-    max_num = 0
-    floor_failures: list[str] = []
+    passed_count = 0
+    blocking_failures: list[str] = []
+    advisory_failures: list[str] = []
     non_obs_incomplete: list[str] = []
     obs_incomplete: list[str] = []
-    critical_four_count = 0
-    critical_possible_four_count = 0
 
-    for ident, spec in expected_dims.items():
+    for ident in expected_dims:
         entry = dim_by_id.get(ident)
         if entry is None:
             continue
@@ -433,8 +475,7 @@ def evaluate_sdlc_report(
             errors.append(f"dimension {ident} has invalid status: {status}")
             continue
 
-        weight = spec["weight"]
-        is_critical = ident in critical_set
+        is_blocking = _is_blocking_for_tier(stage, risk_tier, ident)
         is_conditional = ident in CONDITIONAL_OPTIONAL_DIMS
 
         if status == "NOT_APPLICABLE":
@@ -447,46 +488,23 @@ def evaluate_sdlc_report(
                 )
             continue
 
-        applicable_weight += weight
-        if status == "SCORED":
-            score = entry.get("score")
-            if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 4:
-                errors.append(f"dimension {ident} score must be an integer 0..4")
-                continue
+        if status == "PASS":
             if not refs:
-                errors.append(f"scored dimension {ident} must cite at least one evidence ID")
-            scored_num += score * weight
-            scored_weight += weight
-            max_num += score * weight
-
-            if score == 0:
-                floor_failures.append(f"{ident}=0 (disqualifier dominance)")
+                errors.append(f"passing dimension {ident} must cite at least one evidence ID")
+            passed_count += 1
+        elif status == "FAIL":
+            if not refs:
+                errors.append(f"failing dimension {ident} must cite at least one evidence ID")
+            if is_blocking:
+                blocking_failures.append(f"{ident} ({risk_tier} blocking)")
             else:
-                if risk_tier == "T1" and score < 2:
-                    floor_failures.append(f"{ident}={score} < T1 mandatory floor 2")
-                elif risk_tier == "T2":
-                    if is_critical and score < 3:
-                        floor_failures.append(f"{ident}={score} < T2 critical floor 3")
-                    elif score < 2:
-                        floor_failures.append(f"{ident}={score} < T2 mandatory floor 2")
-                elif risk_tier == "T3":
-                    if score < 3:
-                        floor_failures.append(f"{ident}={score} < T3 mandatory floor 3")
-            if is_critical and score == 4:
-                critical_four_count += 1
-                critical_possible_four_count += 1
+                advisory_failures.append(f"{ident} ({risk_tier} advisory)")
         elif status == "INSUFFICIENT_EVIDENCE":
-            if entry.get("score") is not None:
-                errors.append(f"dimension {ident} with INSUFFICIENT_EVIDENCE must have null score")
-            max_num += 4 * weight
-            if is_critical:
-                critical_possible_four_count += 1
             if stage == "operation" and not obs_complete and ident in OPERATION_OBSERVATION_ONLY_DIMS:
                 obs_incomplete.append(ident)
             else:
                 non_obs_incomplete.append(ident)
 
-    # Validate critical conditions (hard fails)
     triggered_hfs: list[str] = []
     unknown_non_obs_hfs: list[str] = []
     for ident, spec in expected_hfs.items():
@@ -511,95 +529,83 @@ def evaluate_sdlc_report(
             if spec["applicability"] != "optional":
                 errors.append(f"required critical_condition {ident} cannot be NOT_APPLICABLE")
 
+    failed_slices: list[str] = []
+    incomplete_slices: list[str] = []
+    if "alignment_slices" in report:
+        failed_slices, incomplete_slices = _validate_alignment_slices(
+            report.get("alignment_slices"), evidence_registry, errors
+        )
+
     if errors:
         return {
             "validation_status": "INVALID",
             "decision": None,
             "stage": stage,
             "risk_tier": risk_tier,
-            "threshold": threshold,
-            "weighted_score": None,
-            "max_achievable_score": None,
+            "counts": None,
             "reasons": [],
             "errors": errors,
         }
 
-    weighted_score = round((scored_num / (4 * scored_weight)) * 100.0, 2) if scored_weight else None
-    max_achievable = round((max_num / (4 * applicable_weight)) * 100.0, 2) if applicable_weight else None
+    counts = {
+        "passed_count": passed_count,
+        "failed_blocking_count": len(blocking_failures),
+        "failed_advisory_count": len(advisory_failures),
+    }
 
-    # T3 Verification requires >= 2 critical dimensions at score 4
-    t3_verif_four_impossible = (
-        risk_tier == "T3" and stage == "verification" and critical_possible_four_count < 2
-    )
-    t3_verif_four_missing = (
-        risk_tier == "T3" and stage == "verification" and critical_four_count < 2
-    )
-
-    # Strict verdict precedence (sdlc-rubrics-v2.md C6):
-    # STALE > FAIL (hard fail / floor miss / max_achievable < threshold / T3 four-count impossible)
-    # > INCONCLUSIVE (non-observation mandatory evidence or unknown critical gate or missing T3 sign-off)
-    # > PENDING_OBSERVATION (operation observation window unelapsed with pre-window baseline controls passing)
-    # > FAIL (weighted_score < threshold or T3 Verification four-count unmet)
+    # Strict binary verdict precedence:
+    # STALE > FAIL (hard-fail / tier-blocking dimension FAIL / alignment_slice FAIL)
+    # > INCONCLUSIVE (non-observation mandatory evidence / unknown critical gate / incomplete alignment_slice)
+    # > PENDING_OBSERVATION (operation observation window incomplete while pre-window controls pass)
+    # > INCONCLUSIVE (T3 missing human_signoff=true)
     # > PASS
     if stale:
         decision = "STALE"
         reasons.append("subject or evidence invalidated by upstream/artifact change")
-    elif triggered_hfs or floor_failures or t3_verif_four_impossible or (
-        max_achievable is not None and max_achievable < threshold
-    ):
+    elif triggered_hfs or blocking_failures or failed_slices:
         decision = "FAIL"
         if triggered_hfs:
             reasons.append(f"triggered hard-fail(s): {', '.join(triggered_hfs)}")
-        if floor_failures:
-            reasons.append(f"dimension floor failure(s): {'; '.join(floor_failures)}")
-        if t3_verif_four_impossible:
-            reasons.append(
-                f"T3 Verification requires score 4 on >=2 critical dimensions; max achievable is {critical_possible_four_count}"
-            )
-        if max_achievable is not None and max_achievable < threshold:
-            reasons.append(
-                f"max_achievable_score {max_achievable} < {risk_tier} {stage} threshold {threshold}"
-            )
-    elif non_obs_incomplete or unknown_non_obs_hfs:
+        if blocking_failures:
+            reasons.append(f"blocking dimension failure(s): {'; '.join(blocking_failures)}")
+        if failed_slices:
+            reasons.append(f"failed alignment slice(s): {', '.join(failed_slices)}")
+    elif non_obs_incomplete or unknown_non_obs_hfs or incomplete_slices:
         decision = "INCONCLUSIVE"
         if non_obs_incomplete:
             reasons.append(f"missing non-observation mandatory evidence: {', '.join(non_obs_incomplete)}")
         if unknown_non_obs_hfs:
             reasons.append(f"unknown critical condition(s): {', '.join(unknown_non_obs_hfs)}")
+        if incomplete_slices:
+            reasons.append(f"incomplete alignment slice(s): {', '.join(incomplete_slices)}")
     elif stage == "operation" and not obs_complete:
         decision = "PENDING_OBSERVATION"
         reasons.append(
             "operation observation window or representative exposure incomplete while pre-window baseline controls (O2-O5) pass"
         )
-    elif weighted_score is None:
-        decision = "INCONCLUSIVE"
-        reasons.append("no applicable dimensions were scored")
-    elif weighted_score < threshold:
-        decision = "FAIL"
-        reasons.append(f"weighted_score {weighted_score} < {risk_tier} {stage} threshold {threshold}")
-    elif t3_verif_four_missing:
-        decision = "FAIL"
-        reasons.append(
-            f"T3 Verification requires score 4 on >=2 critical dimensions; observed {critical_four_count}"
-        )
     elif risk_tier == "T3" and human_signoff is not True:
         decision = "INCONCLUSIVE"
         reasons.append("T3 High risk tier requires independent human_signoff=true before PASS")
+    elif passed_count == 0 and not advisory_failures:
+        decision = "INCONCLUSIVE"
+        reasons.append("no applicable dimensions were evaluated")
     else:
         decision = "PASS"
-        reasons.append(
-            f"weighted_score {weighted_score} >= {risk_tier} {stage} threshold {threshold} with all floors and gates clear"
-        )
+        if advisory_failures:
+            reasons.append(
+                f"all {risk_tier} {stage} blocking dimensions and hard-fails passed; advisory failure(s): {'; '.join(advisory_failures)}"
+            )
+        else:
+            reasons.append(
+                f"all {risk_tier} {stage} blocking dimensions and hard-fails passed"
+            )
 
     return {
         "validation_status": "VALID",
         "decision": decision,
         "stage": stage,
         "risk_tier": risk_tier,
-        "threshold": threshold,
-        "weighted_score": weighted_score,
-        "max_achievable_score": max_achievable,
-        "critical_four_count": critical_four_count,
+        "counts": counts,
         "reasons": reasons,
         "errors": [],
     }
@@ -607,9 +613,9 @@ def evaluate_sdlc_report(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Evaluate normative T1-T3 SDLC stage gates against rubrics/sdlc-stages.json."
+        description="Evaluate normative binary T1-T3 SDLC stage gates against rubrics/sdlc-stages.json."
     )
-    parser.add_argument("--report", required=True, type=Path, help="Path to SDLC v2 or evaluate-with-rubric report JSON.")
+    parser.add_argument("--report", required=True, type=Path, help="Path to SDLC or evaluate-with-rubric report JSON.")
     parser.add_argument("--rubric", type=Path, default=DEFAULT_RUBRIC_PATH, help="Path to sdlc-stages.json.")
     parser.add_argument("--stage", choices=["requirement", "implementation", "verification", "operation"], help="Override/provide stage for evaluate-with-rubric reports.")
     parser.add_argument("--risk-tier", choices=["T1", "T2", "T3"], help="Risk tier (required if absent from report JSON).")

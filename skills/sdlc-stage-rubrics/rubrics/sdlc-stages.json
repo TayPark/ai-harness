@@ -1,17 +1,12 @@
 {
   "rubric_id": "sdlc-stage-rubrics",
-  "version": "2.0.0",
-  "score_scale": {
-    "min": 0,
-    "max": 4
-  },
-  "passing_threshold": 75,
-  "score_guide": {
-    "0": "Unacceptable: verified fundamental failure, contradiction, or absence of a mandatory control (overrides partial anchors).",
-    "1": "Weak: minimal evidence with substantial deficiencies remaining.",
-    "2": "Partial: core mechanism present, but meaningful gaps remain.",
-    "3": "Baseline: all essential dimension-specific criteria demonstrated by valid, version-bound evidence.",
-    "4": "Robust: baseline plus demonstrable resilience, adversarial coverage, or stronger independent assurance."
+  "version": "3.0.0",
+  "evaluation_mode": "binary",
+  "verdict_guide": {
+    "PASS": "All pass_boundary conditions are demonstrated by valid, version-bound evidence and no fail_boundary condition applies.",
+    "FAIL": "One or more fail_boundary conditions apply or a required pass_boundary condition is not demonstrated.",
+    "INSUFFICIENT_EVIDENCE": "Required version-bound evidence is absent or unverifiable; never guess.",
+    "NOT_APPLICABLE": "Dimension is conditional_optional (I6 or O4) and covered by an active, unexpired approved exception."
   },
   "target_types": {
     "requirement": {
@@ -19,57 +14,95 @@
         {
           "id": "r1_problem_outcomes_scope",
           "name": "Problem, outcomes, and scope",
-          "weight": 15,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess measurable success metrics (or preapproved justified qualitative criteria), accountable owner, explicit in/out scope, and alternative trade-offs.",
+          "criterion": "Verify measurable success metrics (or preapproved qualitative criteria), accountable owner, explicit in/out scope, and alternative trade-offs.",
+          "pass_boundary": "Problem statement, measurable success metric (or approved qualitative criterion), named owner, and explicit in-scope/out-of-scope lists are all recorded.",
+          "fail_boundary": "Success criterion is missing or unmeasurable without preapproval, accountable owner is unnamed, or in/out scope boundaries are omitted.",
+          "edge_cases": [
+            "Qualitative criterion with explicit preapproval record -> PASS.",
+            "Scope lists only in-scope items with no out-of-scope exclusions -> FAIL."
+          ],
           "required_evidence": "Cite the problem statement, success metrics or justified criterion, scope boundaries, and owner approval."
         },
         {
           "id": "r2_behavioral_acceptance_criteria",
           "name": "Behavioral requirements and acceptance criteria",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess unambiguous testable acceptance criteria covering success, failure, boundary, authorization, and state-transition invariants.",
+          "criterion": "Verify unambiguous testable acceptance criteria covering success, failure, boundary, authorization, and state-transition invariants.",
+          "pass_boundary": "Every numbered requirement (REQ-nn) has objective testable acceptance criteria covering nominal, error, boundary, and authorization/state paths.",
+          "fail_boundary": "Any numbered requirement lacks objective pass/fail acceptance criteria, leaves error/boundary behavior undefined, or contains ambiguous wording.",
+          "edge_cases": [
+            "Pure read-only feature with no state transitions -> state-transition clause does not apply -> PASS if nominal/error/boundary criteria exist.",
+            "Acceptance criterion written only as 'works as expected' -> FAIL."
+          ],
           "required_evidence": "Cite versioned functional specs, Given/When/Then cases, and behavior or state-transition contracts."
         },
         {
           "id": "r3_nfr_data_compatibility",
           "name": "Nonfunctional, data, and compatibility requirements",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess measurable latency, capacity, availability, freshness, consistency, retention, backward-compatibility, and cost bounds with workload assumptions.",
+          "criterion": "Verify measurable latency, capacity, availability, freshness, consistency, retention, backward-compatibility, and cost bounds with workload assumptions.",
+          "pass_boundary": "Applicable NFRs declare concrete numeric targets with workload assumptions, plus explicit backward-compatibility and data retention/migration contracts.",
+          "fail_boundary": "Any applicable NFR uses vague adjectives ('fast', 'scalable') without numeric bounds, or omits backward-compatibility for an existing interface/schema.",
+          "edge_cases": [
+            "Greenfield internal CLI with no external callers -> backward-compatibility clause N/A -> PASS if runtime/resource bounds are stated.",
+            "Latency target stated without workload or percentile assumption -> FAIL."
+          ],
           "required_evidence": "Cite NFR specs, SLI/SLO definitions, workload and cost profiles, and schema or compatibility contracts."
         },
         {
           "id": "r4_feasibility_dependencies",
           "name": "Technical feasibility and dependencies",
-          "weight": 15,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess feasible component boundaries, API contracts, external dependencies, validation owners, and migration or backfill plans where stateful changes apply.",
+          "criterion": "Verify feasible component boundaries, API contracts, external dependencies, validation owners, and migration or backfill plans where stateful changes apply.",
+          "pass_boundary": "All external dependencies, component contracts, and stateful migration/backfill plans are enumerated with verified feasibility and owners.",
+          "fail_boundary": "Unverified critical dependency, missing component contract, or absent migration plan for a stateful change.",
+          "edge_cases": [
+            "Stateless change with zero schema or storage mutations -> migration/backfill clause N/A -> PASS."
+          ],
           "required_evidence": "Cite ADRs, dependency matrices, API contracts, migration plans, and spike notes."
         },
         {
           "id": "r5_security_privacy_safety",
           "name": "Security, privacy, and safety",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess threat model, trust boundaries, authorization matrix, data classification, privacy obligations, and abuse mitigations.",
+          "criterion": "Verify threat model, trust boundaries, authorization matrix, data classification, privacy obligations, and abuse mitigations.",
+          "pass_boundary": "Trust boundaries, data classification, authorization rules, and abuse mitigations are documented and aligned with the assigned risk tier.",
+          "fail_boundary": "Trust boundaries or data classification are missing, authorization rules are undefined for privileged actions, or privacy/safety constraints are omitted.",
+          "edge_cases": [
+            "T1 internal reversible tool with no PII/external exposure using streamlined T1 checklist -> PASS."
+          ],
           "required_evidence": "Cite threat models or T1 risk checklists, privacy assessments, authorization matrices, and security criteria."
         },
         {
           "id": "r6_traceability_change_control",
           "name": "Traceability and change control",
-          "weight": 10,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess versioned requirement IDs, priorities, owners, acceptance mappings, and change-impact procedures.",
+          "criterion": "Verify versioned requirement IDs (REQ-nn), priorities, owners, acceptance mappings, and change-impact procedures.",
+          "pass_boundary": "Every requirement carries a unique numbered ID (REQ-nn) mapped to acceptance and verification targets under versioned change control.",
+          "fail_boundary": "Unnumbered requirements, duplicate IDs, dangling mappings, or absent change-control ownership.",
+          "edge_cases": [
+            "Single-requirement hotfix carrying REQ-01 with linked verification ID -> PASS."
+          ],
           "required_evidence": "Cite requirement registries, traceability matrices, decision logs, and change policies."
         },
         {
           "id": "r7_delivery_cost_operational_constraints",
           "name": "Delivery, cost, and operational constraints",
-          "weight": 10,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess rollout, rollback or forward-recovery, observability, support ownership, and operational acceptance criteria.",
+          "criterion": "Verify rollout, rollback or forward-recovery, observability, support ownership, and operational acceptance criteria.",
+          "pass_boundary": "Rollout/rollback strategy, observability signals, cost ceiling, and post-deploy owner are explicitly specified.",
+          "fail_boundary": "Missing rollback/recovery plan, undefined operational owner, or absent observability requirements for a production service.",
+          "edge_cases": [
+            "Pure library with no hosted runtime -> operational rollout inherited by consumer -> PASS when release versioning and deprecation policy are stated."
+          ],
           "required_evidence": "Cite rollout plans, RTO/RPO targets, ownership matrices, and observability specifications."
         }
       ],
@@ -77,21 +110,29 @@
         {
           "id": "r_hf01_incompatible_outcomes",
           "description": "An essential behavior has mutually incompatible required outcomes making correct implementation impossible.",
+          "trigger_boundary": "Two or more required specifications contradict each other with no documented precedence or resolution.",
+          "clear_boundary": "All required behaviors are mutually consistent or precedence is explicitly resolved.",
           "applicability": "required"
         },
         {
           "id": "r_hf02_unbounded_privileged_authority",
           "description": "A privileged, irreversible, or sensitive-data operation is specified without a bounded authority model.",
+          "trigger_boundary": "Privileged or irreversible action lacks explicit caller role, scope ceiling, or approval gate.",
+          "clear_boundary": "Every privileged or irreversible operation specifies bounded authority and approval rules.",
           "applicability": "required"
         },
         {
           "id": "r_hf03_security_privacy_legal_violation",
           "description": "The specification explicitly violates a mandatory security, privacy, or legal constraint.",
+          "trigger_boundary": "Spec mandates behavior prohibited by security, privacy, or legal policy without lawful exception.",
+          "clear_boundary": "No mandatory security, privacy, or legal constraint is violated.",
           "applicability": "required"
         },
         {
           "id": "r_hf04_infeasible_critical_dependency",
           "description": "A known critical dependency is infeasible and no accepted alternative exists.",
+          "trigger_boundary": "A blocking dependency is unavailable, deprecated, or technically impossible with no approved fallback.",
+          "clear_boundary": "All critical dependencies are verified feasible or have an approved fallback.",
           "applicability": "required"
         }
       ]
@@ -101,57 +142,92 @@
         {
           "id": "i1_requirement_conformance_scope",
           "name": "Requirement conformance and scope integrity",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess whether all essential behaviors are implemented within approved scope with traceable mappings and compatible interfaces.",
+          "criterion": "Verify that all essential numbered requirements (REQ-nn) are implemented within approved scope (IMPL-nn) with compatible interfaces.",
+          "pass_boundary": "Every approved REQ-nn maps cleanly to IMPL-nn code within declared write scope and matches specified interface contracts.",
+          "fail_boundary": "Any approved REQ-nn is missing, partially stubbed, diverges from contract, or introduces unauthorized out-of-scope edits.",
+          "edge_cases": [
+            "Deferred REQ-nn backed by an approved scope change record -> PASS."
+          ],
           "required_evidence": "Cite clean VCS diffs, requirement-to-code mappings, interface definitions, and review records."
         },
         {
           "id": "i2_architecture_maintainability_diagnostics",
           "name": "Architecture, maintainability, and diagnostics",
-          "weight": 15,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess proportionate responsibilities, explicit contracts, bounded dependencies, and structured logs/metrics/traces with PII/secret redaction.",
+          "criterion": "Verify proportionate responsibilities, explicit contracts, bounded dependencies, and structured logs/metrics/traces with PII/secret redaction.",
+          "pass_boundary": "Module boundaries match approved architecture, diagnostics are structured, and PII/secrets are redacted from logs.",
+          "fail_boundary": "Architecture boundaries are bypassed, logs emit raw PII/secrets, or unrequested dependencies are added.",
+          "edge_cases": [
+            "Pure utility library emitting no logs -> PASS if explicit typed errors are returned."
+          ],
           "required_evidence": "Cite source trees, ADRs, static analysis, and observability or log-redaction checks."
         },
         {
           "id": "i3_correctness_failure_handling",
           "name": "Correctness and failure handling",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess idempotency, consistency, timeouts, retry budgets, concurrency, and explicit error-handling invariants without silent swallowing.",
+          "criterion": "Verify idempotency, consistency, timeouts, retry budgets, concurrency, and explicit error-handling invariants without silent swallowing.",
+          "pass_boundary": "All external calls have bounded timeouts/retries, state invariants are preserved on error, and no exception is silently swallowed.",
+          "fail_boundary": "Unbounded timeout/retry, silent exception swallowing, race condition, or broken state invariant on failure path.",
+          "edge_cases": [
+            "Best-effort cleanup in finally block that logs error explicitly -> PASS."
+          ],
           "required_evidence": "Cite code paths, unit tests, fault-handling tests, and state-transition evidence."
         },
         {
           "id": "i4_security_privacy_dependencies",
           "name": "Security, privacy, and dependency integrity",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess enforced authentication/authorization, input validation, secret management, least privilege, and dependency/license integrity.",
+          "criterion": "Verify enforced authentication/authorization, input validation, secret management, least privilege, and dependency/license integrity.",
+          "pass_boundary": "AuthN/AuthZ and input validation are enforced at all trust boundaries, no hardcoded secrets exist, and SAST/SCA checks are clean or triaged.",
+          "fail_boundary": "Missing boundary validation/auth check, plaintext secret, or untriaged high/critical vulnerability.",
+          "edge_cases": [
+            "Known transitive advisory with documented non-reachability triage -> PASS."
+          ],
           "required_evidence": "Cite security reviews, triaged SAST/SCA output, authorization tests, and dependency manifests."
         },
         {
           "id": "i5_tests_anti_suppression_build",
           "name": "Engineering tests, anti-suppression, and build repeatability",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess clean repeatable builds, passing required CI, reliable unit/component tests, and absence of unauthorized skipped tests or suppressed checks.",
+          "criterion": "Verify clean repeatable builds, passing required CI, reliable unit/component tests, and absence of unauthorized skipped tests or suppressed checks.",
+          "pass_boundary": "Build succeeds reproducibly from pinned manifests, all required unit/component tests pass, and zero unauthorized skips or assertion weakenings exist.",
+          "fail_boundary": "Build fails, required tests fail or omit changed paths, or tests/lint rules were suppressed without approval.",
+          "edge_cases": [
+            "Explicitly approved temporary xfail with tracking issue and expiry -> PASS."
+          ],
           "required_evidence": "Cite commit SHAs, CI logs, build manifests, unit/component results, and suppression audits."
         },
         {
           "id": "i6_deployment_migration_recovery",
           "name": "Deployment, migration, and recovery",
-          "weight": 10,
+          "severity": "ADVISORY",
           "applicability": "optional",
-          "criterion": "Assess controlled rollout, compatible migrations, and tested non-production rollback or approved forward-recovery containment (exemptible for stateless libraries).",
+          "criterion": "Verify controlled rollout, compatible migrations, and tested non-production rollback or approved forward-recovery containment (exemptible for stateless libraries).",
+          "pass_boundary": "Migrations are backward-compatible and rollback or forward-recovery procedure is verified in non-production.",
+          "fail_boundary": "Incompatible schema change or untested rollback/recovery path for a stateful deployment.",
+          "edge_cases": [
+            "Stateless pure library with active approved exception -> NOT_APPLICABLE."
+          ],
           "required_evidence": "Cite deployment specs, migration scripts, compatibility checks, and recovery test logs."
         },
         {
           "id": "i7_reviewability_handoff",
           "name": "Reviewability and engineering handoff",
-          "weight": 5,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess recorded scope, accountable ownership, risk-qualified independent review, operating assumptions, and handoff clarity.",
+          "criterion": "Verify recorded scope, accountable ownership, risk-qualified independent review, operating assumptions, and handoff clarity.",
+          "pass_boundary": "Change summary, verification evidence, operating assumptions, and independent review sign-off are recorded.",
+          "fail_boundary": "Missing independent review for T2/T3 change or undocumented breaking operational assumption.",
+          "edge_cases": [
+            "T1 low-risk change with self-check and CI log -> PASS."
+          ],
           "required_evidence": "Cite pull requests, independent review records, commit histories, and technical documentation."
         }
       ],
@@ -159,31 +235,43 @@
         {
           "id": "i_hf01_critical_requirement_violation",
           "description": "Confirmed critical requirement violation in the implemented code.",
+          "trigger_boundary": "Implemented behavior directly violates a required REQ-nn acceptance invariant.",
+          "clear_boundary": "All required REQ-nn acceptance invariants hold in observed implementation evidence.",
           "applicability": "required"
         },
         {
           "id": "i_hf02_data_loss_or_corruption",
           "description": "Reproducible critical data-loss, integrity, or unsafe side-effect defect.",
+          "trigger_boundary": "Code causes unapproved deletion, silent truncation, or state corruption.",
+          "clear_boundary": "No reproducible data-loss or corruption path exists.",
           "applicability": "required"
         },
         {
           "id": "i_hf03_critical_vuln_or_secret_exposure",
           "description": "Confirmed unmitigated critical security vulnerability, permission bypass, or production-secret exposure.",
+          "trigger_boundary": "Unmitigated critical CVE, auth bypass, or live secret appears in diff or artifacts.",
+          "clear_boundary": "No unmitigated critical vulnerability, bypass, or live secret is present.",
           "applicability": "required"
         },
         {
           "id": "i_hf04_build_or_ci_failure",
           "description": "Required build or release CI fails for the evaluated source revision.",
+          "trigger_boundary": "Any required build or CI job fails on the evaluated commit SHA.",
+          "clear_boundary": "All required build and CI jobs pass on the evaluated commit SHA.",
           "applicability": "required"
         },
         {
           "id": "i_hf05_unprotected_irreversible_migration",
           "description": "Unprotected irreversible migration or deployment operation present in a high-impact production path.",
+          "trigger_boundary": "Irreversible production migration runs without backup, dual-write/expand-contract guard, or explicit approval.",
+          "clear_boundary": "No irreversible migration exists, or all irreversible steps are guarded and approved.",
           "applicability": "optional"
         },
         {
           "id": "i_hf06_unauthorized_test_suppression",
           "description": "Deliberate test/lint suppression or silent failure masking bypassing required engineering checks.",
+          "trigger_boundary": "Tests, assertions, or required lint/type checks were deleted, skipped, or weakened without approval.",
+          "clear_boundary": "Zero unauthorized test or check suppressions appear in the diff.",
           "applicability": "required"
         }
       ]
@@ -193,57 +281,92 @@
         {
           "id": "v1_coverage_oracle_validity",
           "name": "Requirement coverage and oracle validity",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess whether every critical acceptance criterion maps to executed tests with independently defensible expected outcomes.",
+          "criterion": "Verify that every critical acceptance criterion maps to executed tests (VER-nn) with independently defensible expected outcomes.",
+          "pass_boundary": "100% of required REQ-nn acceptance criteria map to executed VER-nn checks whose expected outcomes are derived independently of implementation internals.",
+          "fail_boundary": "Any required REQ-nn lacks an executed VER-nn check, or test oracle merely mirrors implementation output.",
+          "edge_cases": [
+            "Tautological assertion (e.g., assert result == impl(input)) -> FAIL."
+          ],
           "required_evidence": "Cite requirement-test trace matrices, independent test specs, and expected-vs-actual outputs."
         },
         {
           "id": "v2_functional_integration_compatibility",
           "name": "Functional, integration, and compatibility correctness",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess critical end-to-end, negative, authorization, backward-compatibility, and recovery execution against the release candidate.",
+          "criterion": "Verify critical end-to-end, negative, authorization, backward-compatibility, and recovery execution against the release candidate.",
+          "pass_boundary": "All required E2E, negative, authorization, compatibility, and recovery tests pass against the exact frozen release candidate.",
+          "fail_boundary": "Any required E2E, negative, authorization, or compatibility check fails or was omitted.",
+          "edge_cases": [
+            "Non-blocking UI cosmetic defect triaged as P2 with sign-off -> PASS."
+          ],
           "required_evidence": "Cite E2E logs, integration test results, failure-case logs, and compatibility reports."
         },
         {
           "id": "v3_performance_resilience_data_quality",
           "name": "Performance, resilience, and data quality",
-          "weight": 15,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess applicable mandatory NFRs and data-consistency invariants under representative workloads and stated test limits.",
+          "criterion": "Verify applicable mandatory NFRs and data-consistency invariants under representative workloads and stated test limits.",
+          "pass_boundary": "Observed latency, throughput, error-handling resilience, and data reconciliation meet all declared NFR bounds.",
+          "fail_boundary": "Any mandatory NFR target or data-consistency invariant is breached under representative load.",
+          "edge_cases": [
+            "T1 change with no NFR impact and declared exemption -> PASS."
+          ],
           "required_evidence": "Cite load/soak reports, chaos or failure tests, workload fixtures, and data reconciliation logs."
         },
         {
           "id": "v4_security_abuse_resistance",
           "name": "Security and abuse resistance",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess threat-model-driven authentication, authorization, privacy, and misuse testing with triaged/remediated findings.",
+          "criterion": "Verify threat-model-driven authentication, authorization, privacy, and misuse testing with triaged/remediated findings.",
+          "pass_boundary": "All threat-model abuse cases, authZ negative tests, and security scans pass with zero unresolved blocking findings.",
+          "fail_boundary": "Missing abuse/authZ negative verification or any unresolved blocking security/privacy defect.",
+          "edge_cases": [
+            "Low-severity informational scanner note triaged as non-blocking -> PASS."
+          ],
           "required_evidence": "Cite triaged DAST/SAST/SCA findings, authorization tests, abuse-case results, and independent security reviews."
         },
         {
           "id": "v5_test_independence_reliability",
           "name": "Test independence and reliability",
-          "weight": 10,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess risk-appropriate oracle independence, isolated execution, repeatable outcomes, and absence of retry-until-green masking.",
+          "criterion": "Verify risk-appropriate oracle independence, isolated execution, repeatable outcomes, and absence of retry-until-green masking.",
+          "pass_boundary": "Verification ran in an isolated environment by an independent verifier (for T2/T3) with deterministic repeatable results and zero uninvestigated retries.",
+          "fail_boundary": "Implementer self-certified a T2/T3 gate, test environment leaked state, or flaky failures were masked by blind retries.",
+          "edge_cases": [
+            "Transient infra flake investigated with root cause and clean re-run logged -> PASS."
+          ],
           "required_evidence": "Cite test/oracle ownership records, execution metadata, repeated-run stability logs, and flake audits."
         },
         {
           "id": "v6_artifact_provenance_config_parity",
           "name": "Artifact provenance and config parity",
-          "weight": 10,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess exact release candidate artifact digest binding alongside environment, feature-flag, and migration parity.",
+          "criterion": "Verify exact release candidate artifact digest binding alongside environment, feature-flag, and migration parity.",
+          "pass_boundary": "Verified artifact digest, commit SHA, config/feature-flag state, and migration version match the target release candidate exactly.",
+          "fail_boundary": "Digest mismatch, unverified post-test commit, or unassessed config/migration parity gap.",
+          "edge_cases": [
+            "Secret values substituted by staging-equivalent test credentials with identical schema -> PASS."
+          ],
           "required_evidence": "Cite commit/build IDs, artifact digests, environment/config manifests, and parity assessments."
         },
         {
           "id": "v7_defect_disposition_preflight_signoff",
           "name": "Defect disposition, operability preflight, and sign-off",
-          "weight": 10,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess authorized defect dispositions, time-bound exceptions, verified rollback and alert-routing preflight, and release sign-off.",
+          "criterion": "Verify authorized defect dispositions, time-bound exceptions, verified rollback and alert-routing preflight, and release sign-off.",
+          "pass_boundary": "All defects are closed or covered by unexpired authorized waivers, rollback/alert preflight is verified, and release sign-off is recorded.",
+          "fail_boundary": "Open untriaged blocking defect, expired waiver, failed preflight, or missing required sign-off.",
+          "edge_cases": [
+            "Unexpired V7 waiver for non-critical defect with named approver -> PASS."
+          ],
           "required_evidence": "Cite defect registers, retest evidence, exception logs, preflight records, and release approvals."
         }
       ],
@@ -251,26 +374,36 @@
         {
           "id": "v_hf01_critical_acceptance_test_failure",
           "description": "A critical acceptance test executes and fails against the release candidate.",
+          "trigger_boundary": "Any required VER-nn acceptance test returns FAIL on the frozen release candidate.",
+          "clear_boundary": "All required VER-nn acceptance tests pass on the frozen release candidate.",
           "applicability": "required"
         },
         {
           "id": "v_hf02_unresolved_blocking_security_defect",
           "description": "A confirmed release-blocking security or privacy defect remains unresolved.",
+          "trigger_boundary": "Any confirmed P0/P1 security or privacy defect lacks verified remediation.",
+          "clear_boundary": "Zero unresolved blocking security or privacy defects remain.",
           "applicability": "required"
         },
         {
           "id": "v_hf03_mandatory_nfr_integrity_violation",
           "description": "A mandatory critical performance, reliability, or data-integrity constraint is violated.",
+          "trigger_boundary": "Measured release-candidate behavior breaches a mandatory NFR or data-integrity invariant.",
+          "clear_boundary": "All mandatory NFR and data-integrity checks pass.",
           "applicability": "required"
         },
         {
           "id": "v_hf04_mismatched_artifact_or_config",
           "description": "Verification ran against a mismatched build artifact or incompatible configuration/migration state.",
+          "trigger_boundary": "Tested artifact digest or config/migration state differs from the release candidate.",
+          "clear_boundary": "Tested artifact digest and config/migration state match the release candidate.",
           "applicability": "required"
         },
         {
           "id": "v_hf05_evidence_fabrication_or_retry_mask",
           "description": "Confirmed evidence fabrication, test manipulation, unauthorized suppression, or uninvestigated retry-until-green masking.",
+          "trigger_boundary": "Fabricated log, manipulated assertion, or uninvestigated retry-until-green masking is detected.",
+          "clear_boundary": "All verification evidence is authentic, unaltered, and free of retry masking.",
           "applicability": "required"
         }
       ]
@@ -280,57 +413,92 @@
         {
           "id": "o1_reliability_slo_dora_health",
           "name": "Production reliability, SLOs, and DORA health",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess approved SLIs, SLO attainment, error-budget adherence, change-failure rate, and MTTR over representative production exposure.",
+          "criterion": "Verify approved SLIs, SLO attainment, error-budget adherence, change-failure rate, and MTTR over representative production exposure.",
+          "pass_boundary": "All declared SLIs meet SLO targets within error budget over the completed observation window and representative traffic cycles.",
+          "fail_boundary": "SLO breached beyond error budget or unmitigated reliability degradation occurs during production exposure.",
+          "edge_cases": [
+            "Observation window still in progress while O2-O5 pass -> INSUFFICIENT_EVIDENCE (yields PENDING_OBSERVATION)."
+          ],
           "required_evidence": "Cite SLI/SLO reports, error-budget burn logs, DORA metrics, and exposure counts."
         },
         {
           "id": "o2_observability_alert_effectiveness",
           "name": "Observability and alert effectiveness",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess user-impact telemetry coverage, actionable alert routing, and exercised synthetic or drill detection paths.",
+          "criterion": "Verify user-impact telemetry coverage, actionable alert routing, and exercised synthetic or drill detection paths.",
+          "pass_boundary": "User-impact SLIs are live in dashboards, alerts route to active on-call targets, and synthetic/drill detection is verified.",
+          "fail_boundary": "Missing user-impact telemetry, broken/untested alert routing, or unmonitored critical failure path.",
+          "edge_cases": [
+            "Non-critical debug metric absent while all user-impact SLI alerts work -> PASS."
+          ],
           "required_evidence": "Cite metrics, traces, structured logs, dashboards, alert rules, and notification drill records."
         },
         {
           "id": "o3_incident_response_recovery",
           "name": "Incident response and recovery",
-          "weight": 20,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess on-call ownership, escalation, runbooks, and RTO/RPO attainment validated via real incidents or controlled game-day drills.",
+          "criterion": "Verify on-call ownership, escalation, runbooks, and RTO/RPO attainment validated via real incidents or controlled game-day drills.",
+          "pass_boundary": "Active on-call rotation, current runbooks, and verified RTO/RPO recovery within targets are evidenced.",
+          "fail_boundary": "Missing on-call owner, stale/broken runbook, or observed recovery exceeding RTO/RPO targets.",
+          "edge_cases": [
+            "Zero real incidents during window with verified game-day drill meeting RTO/RPO -> PASS."
+          ],
           "required_evidence": "Cite on-call schedules, incident timelines, game-day logs, runbooks, postmortems, and RTO/RPO measurements."
         },
         {
           "id": "o4_deployment_safety_drift_dr",
           "name": "Deployment safety, config parity, and disaster recovery",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "optional",
-          "criterion": "Assess controlled rollouts, config-drift detection, rollback or forward recovery, and backup restoration against objectives.",
+          "criterion": "Verify controlled rollouts, config-drift detection, rollback or forward recovery, and backup restoration against objectives.",
+          "pass_boundary": "Config drift is monitored and clean, rollback/forward recovery is verified, and backup restoration meets RPO/RTO.",
+          "fail_boundary": "Unreconciled config drift, broken rollback path, or failed/unverified backup restoration.",
+          "edge_cases": [
+            "Stateless read-only service with active approved exception -> NOT_APPLICABLE."
+          ],
           "required_evidence": "Cite deployment logs, drift alerts, rollback/forward-recovery records, and backup-restore or DR drill logs."
         },
         {
           "id": "o5_continuous_security_compliance",
           "name": "Continuous security, patching, and compliance",
-          "weight": 15,
+          "severity": "BLOCKING",
           "applicability": "required",
-          "criterion": "Assess vulnerability remediation SLAs, periodic access reviews, tamper-evident audit logging, secret rotation, and retention policies.",
+          "criterion": "Verify vulnerability remediation SLAs, periodic access reviews, tamper-evident audit logging, secret rotation, and retention policies.",
+          "pass_boundary": "Zero overdue vulnerability SLAs, current access/secret-rotation records, and active tamper-evident audit logs.",
+          "fail_boundary": "Overdue critical/high CVE SLA, expired secret rotation, or missing/disabled audit logging.",
+          "edge_cases": [
+            "Active CVE within declared SLA window with tracked remediation owner -> PASS."
+          ],
           "required_evidence": "Cite security alerts, access-review logs, CVE SLA trackers, secret-rotation logs, and audit evidence."
         },
         {
           "id": "o6_capacity_cost_degradation",
           "name": "Capacity, cost, and degradation control",
-          "weight": 10,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess capacity headroom, demand-adjusted cost thresholds, forecasts, and load-shedding or graceful degradation controls.",
+          "criterion": "Verify capacity headroom, demand-adjusted cost thresholds, forecasts, and load-shedding or graceful degradation controls.",
+          "pass_boundary": "Capacity headroom and cost stay within approved ceilings, and load-shedding/degradation controls are configured.",
+          "fail_boundary": "Sustained headroom exhaustion, unapproved cost overrun, or absent degradation protection under overload.",
+          "edge_cases": [
+            "Observation window still in progress -> INSUFFICIENT_EVIDENCE (yields PENDING_OBSERVATION)."
+          ],
           "required_evidence": "Cite resource telemetry, capacity forecasts, cost reports, and autoscaling or load-shedding logs."
         },
         {
           "id": "o7_learning_corrective_closure",
           "name": "Learning, corrective closure, and recurrence",
-          "weight": 5,
+          "severity": "ADVISORY",
           "applicability": "required",
-          "criterion": "Assess assigned corrective actions with proportionate due dates, verified closure, and recurrence trend monitoring.",
+          "criterion": "Verify assigned corrective actions with proportionate due dates, verified closure, and recurrence trend monitoring.",
+          "pass_boundary": "Every incident/postmortem action has an owner, due date, and verified closure or on-track status without repeat recurrence.",
+          "fail_boundary": "Unassigned postmortem actions, overdue critical corrective items, or repeated unaddressed root cause.",
+          "edge_cases": [
+            "Zero incidents occurred during window -> PASS with explicit no-incident record."
+          ],
           "required_evidence": "Cite postmortem registers, corrective-action closure evidence, ownership mappings, and trend analyses."
         }
       ],
@@ -338,26 +506,36 @@
         {
           "id": "o_hf01_uncontained_critical_incident",
           "description": "A confirmed critical service, safety, or security incident remains uncontained beyond mandatory response conditions.",
+          "trigger_boundary": "An active P0/Sev1 incident exceeds containment SLA without active mitigation.",
+          "clear_boundary": "No uncontained critical incident exists.",
           "applicability": "required"
         },
         {
           "id": "o_hf02_ineffective_recovery_capability",
           "description": "A required critical recovery mechanism is demonstrated to be ineffective.",
+          "trigger_boundary": "Rollback, failover, or backup restore fails during real incident or DR drill.",
+          "clear_boundary": "All required recovery mechanisms succeed when tested or exercised.",
           "applicability": "required"
         },
         {
           "id": "o_hf03_uncontained_integrity_privacy_breach",
           "description": "A material data-integrity or privacy violation continues without containment.",
+          "trigger_boundary": "Ongoing data corruption or unauthorized PII disclosure is not contained.",
+          "clear_boundary": "No active uncontained integrity or privacy breach exists.",
           "applicability": "required"
         },
         {
           "id": "o_hf04_error_budget_freeze_violation",
           "description": "A production rollout or change violates a mandatory error-budget freeze or active safety control.",
+          "trigger_boundary": "Non-remediation rollout occurs during an active error-budget freeze without approved override.",
+          "clear_boundary": "All rollouts respect active error-budget and safety controls.",
           "applicability": "required"
         },
         {
           "id": "o_hf05_operational_telemetry_manipulation",
           "description": "Operational evidence or telemetry is knowingly manipulated to conceal an incident, SLO breach, or compliance violation.",
+          "trigger_boundary": "Alert suppression, metric tampering, or incident omission is detected.",
+          "clear_boundary": "Operational telemetry and incident logs are complete and unaltered.",
           "applicability": "required"
         }
       ]

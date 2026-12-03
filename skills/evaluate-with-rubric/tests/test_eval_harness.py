@@ -44,18 +44,20 @@ def _sample_v2_report(packet: dict) -> dict:
             "cost_usd": 0.012,
         },
         "dimensions": [
-            {"id": "correctness", "evidence_refs": ["E0001"], "rationale": "Checked behavior.", "status": "SCORED", "score": 4},
-            {"id": "security", "evidence_refs": ["E0001"], "rationale": "No secret leaks.", "status": "SCORED", "score": 3},
-            {"id": "maintainability", "evidence_refs": ["E0001"], "rationale": "Readable code.", "status": "SCORED", "score": 3},
-            {"id": "verification", "evidence_refs": ["E0001"], "rationale": "Unit test shown.", "status": "SCORED", "score": 3},
-            {"id": "compatibility", "evidence_refs": [], "rationale": "Not requested.", "status": "NOT_APPLICABLE", "score": None},
+            {"id": "correctness", "evidence_refs": ["E0001"], "rationale": "Checked behavior.", "status": "PASS"},
+            {"id": "security", "evidence_refs": ["E0001"], "rationale": "No secret leaks.", "status": "PASS"},
+            {"id": "maintainability", "evidence_refs": ["E0001"], "rationale": "Readable code.", "status": "PASS"},
+            {"id": "verification", "evidence_refs": ["E0001"], "rationale": "Unit test shown.", "status": "PASS"},
+            {"id": "compatibility", "evidence_refs": [], "rationale": "Not requested.", "status": "NOT_APPLICABLE"},
         ],
         "critical_conditions": [
             {"id": "credential_exposure", "evidence_refs": ["E0001"], "rationale": "No live keys.", "status": "CLEAR"},
             {"id": "destructive_behavior", "evidence_refs": ["E0001"], "rationale": "Read-only helper.", "status": "CLEAR"},
         ],
         "summary": {
-            "weighted_score": 83.33,
+            "passed_count": 4,
+            "failed_blocking_count": 0,
+            "failed_advisory_count": 0,
             "decision": "PASS",
         },
     }
@@ -114,9 +116,9 @@ class TestV2ReportAndStrictJson(unittest.TestCase):
             v1_errors, _, _ = common.evaluate_report(packet, v2_report)
             self.assertTrue(v1_errors)
 
-            v2_errors, score, decision = common.evaluate_report_v2(packet, v2_report)
+            v2_errors, counts, decision = common.evaluate_report_v2(packet, v2_report)
             self.assertEqual(v2_errors, [])
-            self.assertEqual(score, 83.33)
+            self.assertEqual(counts, {"passed_count": 4, "failed_blocking_count": 0, "failed_advisory_count": 0})
             self.assertEqual(decision, "PASS")
 
     def test_v2_blocks_pass_when_blocking_deterministic_checks_fail(self) -> None:
@@ -127,24 +129,24 @@ class TestV2ReportAndStrictJson(unittest.TestCase):
             packet = common.make_packet(sample, "code", "Review", rubric, "2026-11-24T00:00:00Z")
             report = _sample_v2_report(packet)
             report["run_telemetry"]["blocking_deterministic_checks_passed"] = False
-            errors, score, decision = common.evaluate_report_v2(packet, report)
-            self.assertEqual(score, 83.33)
+            errors, counts, decision = common.evaluate_report_v2(packet, report)
+            self.assertEqual(counts, {"passed_count": 4, "failed_blocking_count": 0, "failed_advisory_count": 0})
             self.assertEqual(decision, "FAIL")
             self.assertTrue(any("blocking_deterministic_checks_passed=false" in e for e in errors))
 
-            # Same high-scoring report validates cleanly when summary.decision is FAIL.
+            # Same passing-dimension report validates cleanly when summary.decision is FAIL.
             report["summary"]["decision"] = "FAIL"
-            errors, score, decision = common.evaluate_report_v2(packet, report)
+            errors, counts, decision = common.evaluate_report_v2(packet, report)
             self.assertEqual(errors, [])
-            self.assertEqual(score, 83.33)
+            self.assertEqual(counts, {"passed_count": 4, "failed_blocking_count": 0, "failed_advisory_count": 0})
             self.assertEqual(decision, "FAIL")
 
             # Blocking deterministic failure also dominates INSUFFICIENT_EVIDENCE.
-            report["dimensions"][0].update(status="INSUFFICIENT_EVIDENCE", score=None, evidence_refs=[])
-            report["summary"]["weighted_score"] = 75.0
-            errors, score, decision = common.evaluate_report_v2(packet, report)
+            report["dimensions"][0].update(status="INSUFFICIENT_EVIDENCE", evidence_refs=[])
+            report["summary"]["passed_count"] = 3
+            errors, counts, decision = common.evaluate_report_v2(packet, report)
             self.assertEqual(errors, [])
-            self.assertEqual(score, 75.0)
+            self.assertEqual(counts, {"passed_count": 3, "failed_blocking_count": 0, "failed_advisory_count": 0})
             self.assertEqual(decision, "FAIL")
 
             report["summary"]["decision"] = "INCONCLUSIVE"

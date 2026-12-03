@@ -4,7 +4,7 @@ import pytest
 from scripts.validate_assessment import validate
 ROOT=Path(__file__).resolve().parents[1]
 def test_valid(report,source): assert not validate(report,source)['failed']
-@pytest.mark.parametrize('mutation',[lambda r:r.pop('policy'),lambda r:r.update(extra=1),lambda r:r['dimensions'][0].update(score=6),lambda r:r['dimensions'][0].update(score=1.5),lambda r:r['dimensions'][0].update(dimension_id='unknown')])
+@pytest.mark.parametrize('mutation',[lambda r:r.pop('policy'),lambda r:r.update(extra=1),lambda r:r['dimensions'][0].update(verdict='MAYBE'),lambda r:r['dimensions'][0].update(score=5),lambda r:r['dimensions'][0].update(dimension_id='unknown')])
 def test_schema_rejections(report,mutation):
  mutation(report); assert validate(report)['failed']
 def test_source_id_rejects_path_traversal(report):

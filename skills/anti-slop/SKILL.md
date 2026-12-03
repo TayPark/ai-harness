@@ -68,7 +68,7 @@ Edit only text that exhibits observable slop. Do not infer AI authorship, change
 3. Run `python3 scripts/check_slop.py --strict --file <path>` as a candidate detector (do not apply automated blind edits). Mark observable slop and explain each concrete issue in context; do not label prose as slop merely because it sounds formal or polished.
 4. Make the smallest edits that remove the marked slop while preserving adjacent content and formatting.
 5. Re-read the full document to verify facts, meaning, voice, structure, format, and technical or legal terms remain intact. If an edit altered protected content, restore it and report any defect separately.
-6. For a named format, score only the observable slop patterns in its rubric and iterate until the slop score reaches 90/100 or higher. Do not deduct points for missing content, factual defects, fit, or format. For other document types, give a concise qualitative review unless a score is requested.
+6. For a named format, evaluate only the observable slop patterns in its binary rubric (`PASS`/`FAIL`) by numbered section (`SEC-01`, `SEC-02`, ...) and iterate until every `BLOCKING` pattern passes (`PASS`). Do not fail items for missing content, factual defects, fit, or format. For other document types, give a concise binary review (`PASS`/`FAIL` per pattern).
 
 ### Generic Prose Review
 
@@ -80,9 +80,9 @@ Check only these five observable slop patterns as `present` or `not observed` (n
 - Repetition: repeated claims, points, transitions, or summaries.
 - Formulaic phrasing: stilted, symmetrical, or unnatural wording that obscures the author's point.
 
-### Format-Specific Scoring Modules
+### Format-Specific Binary Modules
 
-For each criterion, list exact text locations and observable slop spans **before** assigning `0%` (pervasive), `25%` (frequent), `50%` (several clear instances), `75%` (one isolated minor instance), or `100%` (not observed) of the listed weight. Run `scripts/check_slop.py --strict` first as the deterministic pre-check; deterministic checker metrics measure regex/rule precision and recall only and do not certify contextual rubric quality. Each module totals 100 points; `90/100` passes the slop-removal gate only and does not certify factual quality, JD fit, or hiring outcomes. Do not combine scores across documents.
+Evaluate each document by numbered section slice (`SEC-01`, `SEC-02`, ...) to prevent long-text drift. For each pattern, list exact section IDs, text locations, and observable slop spans **before** assigning `PASS` or `FAIL` against the pattern's `pass_boundary`, `fail_boundary`, and `edge_cases`. Run `scripts/check_slop.py --strict` first as the deterministic pre-check; deterministic checker metrics measure regex/rule precision and recall only and do not certify contextual rubric quality. Passing all `BLOCKING` patterns certifies slop removal only and does not certify factual quality, JD fit, or hiring outcomes. Do not combine verdicts across documents.
 
 - Resume: [references/resume-rubric.md](references/resume-rubric.md)
 - Portfolio: [references/portfolio-rubric.md](references/portfolio-rubric.md)
