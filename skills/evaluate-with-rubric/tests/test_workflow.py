@@ -284,6 +284,49 @@ class WorkflowTests(unittest.TestCase):
             "errors": [],
         }, json.loads(validate.stdout))
 
+    def test_cli_strict_pass_exits_nonzero_for_non_pass_decisions(self) -> None:
+        packet_path = self.root / "packet.json"
+        report_path = self.root / "report.json"
+        packet_path.write_text(json.dumps(self.packet), encoding="utf-8")
+
+        def run_validate(*, strict_pass: bool) -> subprocess.CompletedProcess[str]:
+            cmd = [
+                sys.executable, str(SKILL / "scripts" / "validate_report.py"),
+                "--packet", str(packet_path), "--report", str(report_path), "--target", str(self.target),
+            ]
+            if strict_pass:
+                cmd.append("--strict-pass")
+            return subprocess.run(cmd, capture_output=True, text=True, check=False)
+
+        pass_report = make_report(self.packet)
+        report_path.write_text(json.dumps(pass_report), encoding="utf-8")
+        res_pass = run_validate(strict_pass=True)
+        self.assertEqual(0, res_pass.returncode, res_pass.stdout + res_pass.stderr)
+        self.assertEqual("PASS", json.loads(res_pass.stdout)["decision"])
+
+        fail_report = make_report(self.packet)
+        fail_report["dimensions"][0]["status"] = "FAIL"
+        fail_report["summary"].update(passed_count=4, failed_blocking_count=1, decision="FAIL")
+        report_path.write_text(json.dumps(fail_report), encoding="utf-8")
+        res_fail_default = run_validate(strict_pass=False)
+        self.assertEqual(0, res_fail_default.returncode, res_fail_default.stdout + res_fail_default.stderr)
+        res_fail_strict = run_validate(strict_pass=True)
+        self.assertEqual(1, res_fail_strict.returncode, res_fail_strict.stdout + res_fail_strict.stderr)
+        self.assertEqual("FAIL", json.loads(res_fail_strict.stdout)["decision"])
+
+        inconclusive_report = make_report(self.packet)
+        inconclusive_report["dimensions"][0].update(
+            status="INSUFFICIENT_EVIDENCE", evidence_refs=[],
+            rationale="The packet does not contain the needed check result.",
+        )
+        inconclusive_report["summary"].update(passed_count=4, decision="INCONCLUSIVE")
+        report_path.write_text(json.dumps(inconclusive_report), encoding="utf-8")
+        res_inc_default = run_validate(strict_pass=False)
+        self.assertEqual(0, res_inc_default.returncode, res_inc_default.stdout + res_inc_default.stderr)
+        res_inc_strict = run_validate(strict_pass=True)
+        self.assertEqual(1, res_inc_strict.returncode, res_inc_strict.stdout + res_inc_strict.stderr)
+        self.assertEqual("INCONCLUSIVE", json.loads(res_inc_strict.stdout)["decision"])
+
 
 if __name__ == "__main__":
     unittest.main()

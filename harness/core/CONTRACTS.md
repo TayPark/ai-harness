@@ -67,11 +67,7 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "summary": "Concise factual summary",
   "changed_files": [],
   "evidence": ["command -> observed output"],
-<<<<<<< HEAD
-=======
   "rollback_note": "Rollback or forward-recovery verification for stateful changes",
-  "artifacts": [],
->>>>>>> feat/binary-pass-fail-rubrics
   "assumptions": [],
   "limitations": [],
   "open_questions": [],
@@ -80,6 +76,8 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "cache_metrics": {"input_tokens": 0, "cached_read_tokens": 0, "cache_write_tokens": 0}
 }
 ```
+
+Optional fields: `run_id` (used by `validate-packet` to auto-locate `.work/handoffs/<run_id>/.state.json`) and `session_id` (implementer session identifier for `V5` independence checks).
 
 ### `ReviewVerdict` (Reviewer -> Orchestrator)
 
@@ -103,6 +101,8 @@ Emitting decision fields first assumes verification or hidden reasoning complete
 }
 ```
 
+Optional fields: `run_id` and `reviewer_session_id` (reviewer session identifier; when `--implementer-packet` is passed to `validate-packet`, `reviewer_session_id` must differ from `ReturnPacket.session_id`, and is required for `verdict: "PASS"` when `reviewer_model` equals `ReturnPacket.model_used`).
+
 ### `OperationClosurePacket` (Operator / Orchestrator -> Stage 4 Gate)
 
 ```json
@@ -110,15 +110,24 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "schema_version": "1.0",
   "task_id": "T-01",
   "op_slice_id": "01",
+  "status": "PASS | FAIL | PENDING_OBSERVATION",
   "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01", "OP-01"],
   "observation_window_complete": true,
   "slo_met": true,
   "cost_within_ceiling": true,
   "incident_ids": [],
-  "postmortem_closed": true,
-  "status": "PASS | FAIL | PENDING_OBSERVATION"
+  "postmortem_closed": true
 }
 ```
+
+### SDD-to-Harness `stage_refs` 1:1 ID Crosswalk
+
+Map SDD planning IDs 1:1 to harness `stage_refs` (while `harness.py validate-packet` strictly enforces `(REQ|PLAN|IMPL|VER|OP|SEC)-NN`):
+
+- `R-NN` / `AC-NN` (SDD requirement & binary acceptance criteria) -> `REQ-NN`
+- `T-NN` (SDD plan task & implementation slice) -> `PLAN-NN` / `IMPL-NN`
+- `V-NN` (SDD verification check) -> `VER-NN`
+- Post-deploy observation / handover slice -> `OP-NN`; security gate slice -> `SEC-NN`
 
 ### `EscalationPacket` (Worker -> Orchestrator)
 
@@ -171,7 +180,7 @@ Reference only when a custom runner invokes provider APIs directly (CLI hosts ma
 - Freeze deterministic Layer 3 snapshots with `python3 harness/scripts/harness.py freeze-prefix --output <path> --input <f1> [<f2> ...]`.
 - Validate every emitted JSON envelope, tier key ordering (Identity -> Decision/Status -> Details/Evidence -> Data Plane Pointers & Telemetry), optional `budget` bounds, optional `stop_reason` enum, `OperationClosurePacket` Stage 4 closure rules, and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`. Pass `--implementer-packet <return.json>` when validating a `ReviewVerdict` to cross-check `target_revision` and block same-session/same-model self-certification (`V5`).
 - Verify worker `write_scope` compliance before review or integration with `python3 harness/scripts/harness.py check-scope <task_request.json> --repo <dir>`.
-- Track stateful strikes and budget consumption in `.work/handoffs/<run_id>/.state.json` (written by the orchestrator). `validate-packet <file> [--state-file <path>]` reads `--state-file`, or that default path under the current directory when the packet `run_id` has a state file, and fails with `stop_reason=two_strike_halt` (`consecutive_failures >= 2`) or the matching budget `stop_reason` (iterations, duration, tokens, cost against `TaskRequest.budget`).
+- Track stateful strikes and budget consumption in `.work/handoffs/<run_id>/.state.json` via `python3 harness/scripts/harness.py update-state` (written by the orchestrator). `validate-packet <file> [--state-file <path>]` reads `--state-file`, or that default path under the current directory when the packet `run_id` has a state file, and fails with `stop_reason=two_strike_halt` (`consecutive_failures >= 2`) or the matching budget `stop_reason` (iterations, duration, tokens, cost against `TaskRequest.budget`).
 - Enforce runtime boundaries on Antigravity via `harness.py` hook subcommands:
   - `hook-guard` (`PreToolUse`): evaluates secret-path access and banned `gemini-3.8-flash`, `flash`, and `flash_lite` model values (`deny`) plus destructive filesystem/git, DB DDL/DML, and infra mutations (`force_ask`). Oversized or malformed stdin fails closed (`force_ask` with an audit trace). `hook-guard` and `hook-budget` share one `AI_HARNESS_HOOK_MODE` parser: default `audit`, invalid values fall back to `audit` with a stderr warning. In `audit` the guard logs redacted would-be `deny`/`force_ask` events to `~/.local/state/ai-harness/traces.jsonl` and returns `allow`, and the budget hook only logs); set `AI_HARNESS_HOOK_MODE=enforce` to activate blocking and termination, or `AI_HARNESS_NO_HOOKS=1` to bypass.
   - `hook-budget` (`PreInvocation` / `Stop`): returns `{"terminationBehavior": "terminate"}` when `invocationNum > max_iterations`, and on `Stop` records `executionNum` and `terminationReason` per conversation (latest 500, `flock`-guarded) in `~/.local/state/ai-harness/budget-state.json`, which is separate from the per-run `.state.json`.

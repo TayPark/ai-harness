@@ -1604,12 +1604,12 @@ class HarnessHardeningTests(unittest.TestCase):
                 "schema_version": "1.0",
                 "task_id": "T-01",
                 "op_slice_id": "01",
+                "status": "PENDING_OBSERVATION",
                 "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01", "OP-01"],
                 "observation_window_complete": False,
                 "slo_met": True,
                 "cost_within_ceiling": True,
                 "incident_ids": [],
-                "status": "PENDING_OBSERVATION",
             }
             op_path.write_text(json.dumps(op), encoding="utf-8")
             ok, errs, _ = harness.validate_packet(op_path)
@@ -1627,6 +1627,215 @@ class HarnessHardeningTests(unittest.TestCase):
             op_path.write_text(json.dumps(op), encoding="utf-8")
             ok, errs, _ = harness.validate_packet(op_path)
             self.assertTrue(ok, errs)
+
+    def test_phase2_tightened_packet_validation_and_key_tiers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1a. ReviewVerdict PASS with non-empty critical_findings must fail
+            vpath = Path(tmp) / "verdict_findings.json"
+            verdict = {
+                "schema_version": "1.0",
+                "task_id": "T-02",
+                "slice_id": "02",
+                "target_revision": "deadbeef",
+                "reviewer_model": "claude-opus",
+                "independent_verifier": True,
+                "verdict": "PASS",
+                "critical_findings": ["Unhandled exception in parser"],
+                "non_blocking_notes": [],
+                "checks_run": ["pytest -q tests"],
+            }
+            vpath.write_text(json.dumps(verdict), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(vpath)
+            self.assertFalse(ok)
+            self.assertTrue(any("critical_findings must be empty" in e for e in errs), errs)
+
+            # 1b. ReviewVerdict PASS with INSUFFICIENT_EVIDENCE alignment slice must fail
+            verdict["critical_findings"] = []
+            verdict["alignment_slices"] = [
+                {
+                    "slice_id": "02",
+                    "stage_refs": ["REQ-02", "PLAN-02", "IMPL-02", "VER-02"],
+                    "status": "INSUFFICIENT_EVIDENCE",
+                    "rationale": "Missing test log",
+                }
+            ]
+            vpath.write_text(json.dumps(verdict), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(vpath)
+            self.assertFalse(ok)
+            self.assertTrue(any("INSUFFICIENT_EVIDENCE; verdict cannot be PASS" in e for e in errs), errs)
+
+            # 1c. OperationClosurePacket with incident_ids and omitted postmortem_closed fails closed
+            op_path = Path(tmp) / "op_inc.json"
+            op = {
+                "schema_version": "1.0",
+                "task_id": "T-02",
+                "op_slice_id": "02",
+                "status": "PASS",
+                "stage_refs": ["REQ-02", "OP-02"],
+                "observation_window_complete": True,
+                "slo_met": True,
+                "cost_within_ceiling": True,
+                "incident_ids": ["INC-101"],
+            }
+            op_path.write_text(json.dumps(op), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(op_path)
+            self.assertFalse(ok)
+            self.assertTrue(any("unclosed postmortem" in e for e in errs), errs)
+
+            op["postmortem_closed"] = True
+            op_path.write_text(json.dumps(op), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(op_path)
+            self.assertTrue(ok, errs)
+
+            # 2. PACKET_KEY_TIERS covers Stage 1-4 keys and rejects out-of-order tiers
+            expected_tiers = {
+                "run_id": 1,
+                "op_slice_id": 1,
+                "slice_id": 2,
+                "session_id": 2,
+                "reviewer_session_id": 2,
+                "risk_tier": 2,
+                "stage_refs": 2,
+                "independent_verifier": 2,
+                "acceptance_criteria": 3,
+                "rollback_note": 3,
+                "alignment_slices": 3,
+                "observation_window_complete": 3,
+                "slo_met": 3,
+                "cost_within_ceiling": 3,
+                "incident_ids": 3,
+                "postmortem_closed": 3,
+            }
+            for key, tier in expected_tiers.items():
+                self.assertEqual(harness.PACKET_KEY_TIERS.get(key), tier, f"{key} tier mismatch")
+
+            bad_order = {
+                "schema_version": "1.0",
+                "task_id": "T-02",
+                "op_slice_id": "02",
+                "stage_refs": ["REQ-02", "OP-02"],
+                "observation_window_complete": True,
+                "slo_met": True,
+                "cost_within_ceiling": True,
+                "incident_ids": [],
+                "status": "PASS",
+            }
+            bad_path = Path(tmp) / "op_bad_order.json"
+            bad_path.write_text(json.dumps(bad_order), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(bad_path)
+            self.assertFalse(ok)
+            self.assertTrue(any("key order violation: 'status'" in e for e in errs), errs)
+
+    def test_update_state_cli_and_no_verdict_agreed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            # Invalid run_id fails closed
+            bad_proc = subprocess.run(
+                [sys.executable, str(HARNESS_SCRIPT), "update-state", "--run-id", "../escape", "--repo", str(repo)],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            self.assertEqual(bad_proc.returncode, 1)
+            self.assertIn("invalid run_id", bad_proc.stderr)
+
+            # Strike + budget updates
+            p1 = subprocess.run(
+                [
+                    sys.executable, str(HARNESS_SCRIPT), "update-state",
+                    "--run-id", "run-cli-1", "--repo", str(repo),
+                    "--strike", "--iterations", "4", "--tokens-used", "1200", "--cost-usd", "0.45", "--elapsed-s", "12.5",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            out1 = json.loads(p1.stdout)
+            self.assertEqual(out1["run_id"], "run-cli-1")
+            self.assertEqual(out1["state"]["consecutive_failures"], 1)
+            self.assertEqual(out1["state"]["iterations"], 4)
+            self.assertEqual(out1["state"]["tokens_used"], 1200)
+            self.assertEqual(out1["state"]["cost_usd"], 0.45)
+            self.assertEqual(out1["state"]["elapsed_s"], 12.5)
+
+            # Second strike increments to 2
+            p2 = subprocess.run(
+                [sys.executable, str(HARNESS_SCRIPT), "update-state", "--run-id", "run-cli-1", "--repo", str(repo), "--strike"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            self.assertEqual(json.loads(p2.stdout)["state"]["consecutive_failures"], 2)
+
+            # Reset strikes resets to 0
+            p3 = subprocess.run(
+                [sys.executable, str(HARNESS_SCRIPT), "update-state", "--run-id", "run-cli-1", "--repo", str(repo), "--reset-strikes"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            self.assertEqual(json.loads(p3.stdout)["state"]["consecutive_failures"], 0)
+
+            # --no-verdict-agreed records verdict_agreed=False in benchmarks.jsonl
+            ver_path = repo / "verdict.json"
+            ver_path.write_text(json.dumps({
+                "schema_version": "1.0",
+                "task_id": "T-03",
+                "target_revision": "deadbeef",
+                "reviewer_model": "claude-opus",
+                "verdict": "FAIL",
+                "critical_findings": ["bug"],
+                "non_blocking_notes": [],
+                "checks_run": ["pytest"],
+            }), encoding="utf-8")
+            subprocess.run(
+                [
+                    sys.executable, str(HARNESS_SCRIPT), "validate-packet", str(ver_path),
+                    "--log-benchmark", "--home", str(self.home), "--no-verdict-agreed",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            bench_lines = (harness.state_dir_for(self.home) / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
+            last_bench = json.loads(bench_lines[-1])
+            self.assertFalse(last_bench["verdict_agreed"])
+
+    def test_hook_budget_audit_logs_trace_and_env_example_exempt(self) -> None:
+        # 4. hook-budget in audit mode logs PreInvocationAudit to traces.jsonl
+        env_audit = {**os.environ, "AI_HARNESS_HOOK_MODE": "audit"}
+        proc_audit = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-budget", "--event", "PreInvocation", "--max-iterations", "3", "--home", str(self.home)],
+            input=json.dumps({"invocationNum": 4, "conversationId": "conv-audit"}),
+            env=env_audit,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_audit.stdout), {})
+        traces = [
+            json.loads(line)
+            for line in (harness.state_dir_for(self.home) / "traces.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        audit_recs = [r for r in traces if r.get("event") == "PreInvocationAudit"]
+        self.assertEqual(len(audit_recs), 1)
+        self.assertTrue(audit_recs[0]["would_terminate"])
+        self.assertIn("max_iterations", audit_recs[0]["reason"])
+        self.assertEqual(audit_recs[0]["conversationId"], "conv-audit")
+
+        # 6. .env.example is exempt in _is_secret_path and SECRET_TEXT_RE, while .env* secrets stay blocked
+        self.assertFalse(harness._is_secret_path(Path(".env.example")))
+        self.assertFalse(harness._is_secret_path(Path("/tmp/repo/.env.example")))
+        self.assertIsNone(harness.SECRET_TEXT_RE.search("cat .env.example"))
+
+        for secret_name in (".env", ".env.local", ".env.prod", ".env.example.local"):
+            self.assertTrue(harness._is_secret_path(Path(secret_name)), secret_name)
+            self.assertIsNotNone(harness.SECRET_TEXT_RE.search(f"cat {secret_name}"), secret_name)
 
 
 class _Denied:

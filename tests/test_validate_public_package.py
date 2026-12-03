@@ -87,6 +87,17 @@ class ValidatorFixtureTests(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("personal absolute path found", errors)
 
+    def test_merge_conflict_markers_fail(self) -> None:
+        for marker in (
+            "<<<<<<< HEAD\nours\n",
+            "=======\n",
+            ">>>>>>> branch\n",
+        ):
+            self.write("skills/demo/conflict.md", marker)
+            code, errors = self.run_main()
+            self.assertEqual(1, code, f"expected failure for {marker!r}")
+            self.assertIn("unresolved merge conflict marker found", errors)
+
     def test_broken_and_local_only_links_fail(self) -> None:
         self.write("skills/demo/links.md", "[gone](missing.md) and [private](../../.sdd-local/x.md)\n")
         code, errors = self.run_main()

@@ -942,7 +942,7 @@ BANNED_GEMINI_MODEL_EXACT = frozenset({"flash", "flash_lite"})
 HOOK_STDIN_MAX = 262144
 BUDGET_STATE_MAX_ENTRIES = 500
 SECRET_TEXT_RE = re.compile(
-    r"(?<![\w])\.env(?:\.[\w-]+)?(?![\w])|(?<![\w])\.ssh(?![\w])|id_rsa|id_ed25519|\.pem(?![\w])|\.key(?![\w])"
+    r"(?<![\w])\.env(?!\.example(?![\w.-]))(?:\.[\w-]+)?(?![\w])|(?<![\w])\.ssh(?![\w])|id_rsa|id_ed25519|\.pem(?![\w])|\.key(?![\w])"
 )
 SHELL_SPLIT_RE = re.compile(r"[;&|()<>\s'\"`]+")
 CACHE_COHORTS = {"ro", "rw", "verify", "none"}
@@ -1022,6 +1022,8 @@ SECRET_VALUE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 
 def _is_secret_path(path: Path) -> bool:
     name = path.name
+    if name == ".env.example":
+        return False
     if name == ".env" or name.startswith(".env."):
         return True
     if name.endswith(".pem") or name.endswith(".key"):
@@ -1291,6 +1293,17 @@ def cmd_hook_budget(home: Path, event_kind: str | None = None, max_iterations: i
     event = _read_hook_stdin()
     result = evaluate_budget_event(event, home, event_kind=event_kind, max_iterations=max_iterations)
     if hook_mode() != "enforce" and result.get("terminationBehavior") == "terminate":
+        reason = (
+            result.get("injectSteps", [{}])[0]
+            .get("errorMessage", {})
+            .get("userMessage", "max_iterations")
+        )
+        append_trace(
+            home,
+            event,
+            event_kind="PreInvocationAudit",
+            extra={"would_terminate": True, "reason": reason},
+        )
         print(f"[audit] hook-budget would terminate: {result}", file=sys.stderr)
         print("{}")
         return 0
@@ -1569,10 +1582,18 @@ PACKET_KEY_TIERS: dict[str, int] = {
     # Tier 1: Identity
     "schema_version": 1,
     "task_id": 1,
+    "run_id": 1,
+    "op_slice_id": 1,
     # Tier 2: Decision / Status
     "role": 2,
+    "risk_tier": 2,
+    "slice_id": 2,
+    "stage_refs": 2,
     "model_used": 2,
+    "session_id": 2,
     "reviewer_model": 2,
+    "reviewer_session_id": 2,
+    "independent_verifier": 2,
     "base_sha": 2,
     "consent_ref": 2,
     "status": 2,
@@ -1584,6 +1605,8 @@ PACKET_KEY_TIERS: dict[str, int] = {
     "target_revision": 2,
     "summary": 2,
     # Tier 3: Details / Evidence
+    "acceptance_criteria": 3,
+    "rollback_note": 3,
     "write_scope": 3,
     "inputs": 3,
     "constraints": 3,
@@ -1592,6 +1615,7 @@ PACKET_KEY_TIERS: dict[str, int] = {
     "budget": 3,
     "changed_files": 3,
     "evidence": 3,
+    "alignment_slices": 3,
     "critical_findings": 3,
     "non_blocking_notes": 3,
     "checks_run": 3,
@@ -1602,6 +1626,11 @@ PACKET_KEY_TIERS: dict[str, int] = {
     "assumptions": 3,
     "limitations": 3,
     "open_questions": 3,
+    "observation_window_complete": 3,
+    "slo_met": 3,
+    "cost_within_ceiling": 3,
+    "incident_ids": 3,
+    "postmortem_closed": 3,
     # Tier 4: Data Plane Pointers & Telemetry
     "artifacts": 4,
     "shared_prefix_ref": 4,
@@ -1859,10 +1888,12 @@ def validate_packet(
                     st = sl.get("status")
                     if st not in {"PASS", "FAIL", "INSUFFICIENT_EVIDENCE"}:
                         errors.append(f"[ReviewVerdict] alignment_slices[{idx}] invalid status={st!r}")
-                    elif st == "FAIL" and data.get("verdict") == "PASS":
+                    elif st != "PASS" and data.get("verdict") == "PASS":
                         errors.append(
-                            f"[ReviewVerdict] alignment_slices[{idx}] (slice {sid}) is FAIL; verdict cannot be PASS"
+                            f"[ReviewVerdict] alignment_slices[{idx}] (slice {sid}) is {st}; verdict cannot be PASS"
                         )
+        if data.get("verdict") == "PASS" and isinstance(data.get("critical_findings"), list) and data["critical_findings"]:
+            errors.append("[ReviewVerdict] critical_findings must be empty when verdict is PASS")
         if implementer_packet is not None:
             imp_ok, imp_errs, imp_data = validate_packet(implementer_packet, packet_type="ReturnPacket", base_dir=base_dir)
             if not imp_ok:
@@ -1911,7 +1942,7 @@ def validate_packet(
                 errors.append("[OperationClosurePacket] status cannot be PASS while observation_window_complete is false")
             if data.get("slo_met") is not True or data.get("cost_within_ceiling") is not True:
                 errors.append("[OperationClosurePacket] status cannot be PASS when slo_met or cost_within_ceiling is false")
-            if inc_ids and data.get("postmortem_closed") is False:
+            if inc_ids and data.get("postmortem_closed") is not True:
                 errors.append("[OperationClosurePacket] status cannot be PASS with unclosed postmortem")
 
     eff_state = state_file
@@ -2241,7 +2272,7 @@ def main(argv: list[str] | None = None) -> int:
     p_validate.add_argument("--hitl-turns", type=int, default=0)
     p_validate.add_argument("--scope-violations", type=int, default=0)
     p_validate.add_argument("--defects-caught", type=int, default=0)
-    p_validate.add_argument("--verdict-agreed", action="store_true", default=True)
+    p_validate.add_argument("--verdict-agreed", action=argparse.BooleanOptionalAction, default=True)
     p_validate.add_argument("--latency-s", type=float, default=0.0)
     p_validate.add_argument("--cache-cohort", choices=sorted(CACHE_COHORTS), default=None)
     p_validate.add_argument("--input-tokens", type=int, default=None)
@@ -2290,6 +2321,17 @@ def main(argv: list[str] | None = None) -> int:
     p_telemetry = sub.add_parser("hook-telemetry", help="Antigravity PostToolUse/Stop redacted trace hook")
     add_home(p_telemetry)
     p_telemetry.add_argument("--event", choices=("PostToolUse", "Stop"), default=None)
+
+    p_update_state = sub.add_parser("update-state", help="Update stateful run budget/strike state")
+    p_update_state.add_argument("--run-id", required=True, help="Run ID matching RUN_ID_RE")
+    p_update_state.add_argument("--repo", default=".", help="Target repository directory (default: cwd)")
+    strike_grp = p_update_state.add_mutually_exclusive_group()
+    strike_grp.add_argument("--strike", action="store_true", help="Increment consecutive_failures by 1")
+    strike_grp.add_argument("--reset-strikes", action="store_true", help="Reset consecutive_failures to 0")
+    p_update_state.add_argument("--iterations", type=int, default=None, help="Set iterations count")
+    p_update_state.add_argument("--tokens-used", type=int, default=None, help="Set tokens_used count")
+    p_update_state.add_argument("--cost-usd", type=float, default=None, help="Set cost_usd amount")
+    p_update_state.add_argument("--elapsed-s", type=float, default=None, help="Set elapsed_s duration")
 
     args = parser.parse_args(argv)
     home = Path(args.home).expanduser().resolve() if hasattr(args, "home") else Path.home().resolve()
@@ -2388,6 +2430,31 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_hook_budget(home, event_kind=args.event, max_iterations=args.max_iterations)
     if args.command == "hook-telemetry":
         return cmd_hook_telemetry(home, event_kind=args.event)
+    if args.command == "update-state":
+        if not RUN_ID_RE.match(args.run_id):
+            print(f"FAIL: invalid run_id={args.run_id!r}", file=sys.stderr)
+            return 1
+        st_path = run_state_path(Path(args.repo).resolve(), args.run_id)
+        updates: dict[str, Any] = {}
+        if args.strike:
+            existing = load_json_file(st_path) if st_path.is_file() else {}
+            cur = existing.get("consecutive_failures", existing.get("strikes", 0))
+            if not isinstance(cur, int) or isinstance(cur, bool):
+                cur = 0
+            updates["consecutive_failures"] = cur + 1
+        elif args.reset_strikes:
+            updates["consecutive_failures"] = 0
+        if args.iterations is not None:
+            updates["iterations"] = args.iterations
+        if args.tokens_used is not None:
+            updates["tokens_used"] = args.tokens_used
+        if args.cost_usd is not None:
+            updates["cost_usd"] = args.cost_usd
+        if args.elapsed_s is not None:
+            updates["elapsed_s"] = args.elapsed_s
+        state = update_run_budget_state(st_path, updates)
+        print(json.dumps({"run_id": args.run_id, "state_file": str(st_path), "state": state}, ensure_ascii=False))
+        return 0
     if args.command == "install":
         cmd_backup(home)
         if not args.skip_upstream:

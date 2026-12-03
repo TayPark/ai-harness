@@ -12,7 +12,7 @@ Read [references/five-whys-protocol.md](references/five-whys-protocol.md) before
 ## Activation Guardrails
 
 - Use when: a surface request ("build X") hides an unverified operational bottleneck, a bug or data-quality failure recurs after hotfixes, an agent or test suite fails intermittently, or a production incident requires postmortem closure.
-- Do NOT use when: you need full Slice 1 scope elicitation (`interview-for-requirements`), a 2-model architectural debate (`debate-models`), or weighted rubric scoring (`evaluate-with-rubric`).
+- Do NOT use when: you need full Slice 1 scope elicitation (`interview-for-requirements`), a 2-model architectural debate (`debate-models`), or binary Pass/Fail rubric evaluation (`evaluate-with-rubric`).
 - Read-only investigation: inspect code, schemas, logs, metrics, and configs read-only during causal analysis. Never modify production state or source files while diagnosing.
 
 ## Evidence-Binding Rules

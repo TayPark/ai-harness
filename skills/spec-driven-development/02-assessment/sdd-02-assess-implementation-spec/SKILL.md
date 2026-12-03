@@ -83,10 +83,10 @@ root. REFINE_REASSESS also writes `refined-prompt.md` and
 `requirement-preservation-report.md` there. COMPARE writes one `assessment.json`
 and `assessment.md` under each source ID subdirectory. It also writes
 `version-comparison.json` and `version-comparison.md` in the output root. The
-comparison JSON records both source IDs in input order, both verdicts and score
-maps, dimension deltas, changed requirements, gate changes, and remaining
-findings. `prior` refers to `source_id`; `updated` refers to
-`comparison_source_id`.
+comparison JSON records both source IDs in input order, both overall verdicts,
+dimension `PASS`/`FAIL` verdict maps, dimension transitions, changed requirements,
+gate changes, and remaining findings. `prior` refers to `source_id`; `updated`
+refers to `comparison_source_id`.
 
 Create missing directories. Before writing, check every target file. If any
 target file exists, return `OUTPUT_CONFLICT` inline and write no files. Do not
@@ -106,16 +106,19 @@ filesystem is unavailable, return contents inline and state files were not creat
    If a quotation contains a secret, set `quote` to null, explain the redaction in `gap`,
    and retain its source location. Hash the original source text without redaction.
 2. Read [rubric](references/rubric.md) and [scoring guide](references/scoring-guide.md).
-   Score all ten dimensions independently. Record absences and applicable caps.
+   Evaluate all ten dimensions independently as binary `PASS` or `FAIL` against explicit
+   `pass_boundary` and `fail_boundary` criteria. Record `evidence_gaps` and non-empty
+   `boundary_violations` for every `FAIL` dimension (empty `boundary_violations` for `PASS`).
 3. Inspect components using [component contract](references/component-contract.md).
-   CONTRACTS_ONLY limits detailed recommendations to interfaces; still score all dimensions
-   with explicit gaps so it cannot falsely certify system readiness.
+   CONTRACTS_ONLY limits detailed recommendations to interfaces; still evaluate all ten
+   dimensions with explicit gaps so it cannot falsely certify system readiness.
 4. Record findings, critical blockers and mandatory versus optional recommendations.
-5. Calculate weighted scores with the formula in [rubric](references/rubric.md).
-   Apply the gates in that rubric. Use scripts/validate_assessment.py to verify the
-   reported arithmetic, gates, status, and cross-field references; it validates judgments
-   and does not generate scores. A high total cannot override a failed gate. The policy
-   defaults are engineering thresholds, not predictions.
+5. Apply the non-compensatory binary gates in [rubric](references/rubric.md) against
+   `policy.blocking_dimensions` (always including `interface_contracts`, `testability`,
+   and `reproducibility`). Use `scripts/validate_assessment.py` to verify dimension
+   verdicts, `boundary_violations`, mandatory absence rules, gates, status, and cross-field
+   references; it validates judgments and does not generate verdicts. Passing advisory or
+   other dimensions cannot override a failed blocking gate.
 6. For CROSS_REVIEW use [review protocol](references/review-protocol.md).
    Record actual execution; sequential roles are not independent agents.
 7. For REFINE_REASSESS, preserve confirmed requirements, map each ID to revised location,
@@ -156,7 +159,7 @@ CLI exits: 0 valid report (including NEEDS_REVISION/BLOCKED), 1 invalid report,
 2 invalid CLI or I/O failure. Without --source, provenance is unverified.
 Use [examples](references/examples.md) for calibration, not exact model score targets.
 
-The validator checks declared absence caps; semantic extraction must still identify omitted
+The validator enforces mandatory `boundary_violations` for declared `evidence_gaps` tokens; semantic extraction must still identify omitted
 requirements correctly. Syntactic checks cannot prove meaning preservation or source completeness.
 Do not claim model repeatability from deterministic validator runs. Report model identity/config
 as unavailable when unknown, actual commands, limitations, variance, and unverified checks.

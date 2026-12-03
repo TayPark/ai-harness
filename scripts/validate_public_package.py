@@ -182,8 +182,9 @@ SKILLS = (
 REQUIRED_ROOT_FILES = ("README.md", "LICENSE", ".gitignore")
 MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 USER_PATH = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[^\\\s]+)")
+MERGE_CONFLICT_MARKER = re.compile(r"^(?:<{7} |={7}\r?$|>{7} )", re.MULTILINE)
 TRAVERSAL_IGNORED = {".git", ".venv", ".work"}
-PUBLIC_EXCLUDED_PARTS = {".sdd-local", "career-management"}
+PUBLIC_EXCLUDED_PARTS = {".sdd-local", "assessment-output", "career-management"}
 CACHE_PARTS = {"__pycache__", ".pytest_cache"}
 NON_PACKAGE_PARTS = TRAVERSAL_IGNORED | PUBLIC_EXCLUDED_PARTS | CACHE_PARTS
 
@@ -304,6 +305,8 @@ def main() -> int:
             continue
         if USER_PATH.search(text):
             fail(errors, f"personal absolute path found: {relative}")
+        if MERGE_CONFLICT_MARKER.search(text):
+            fail(errors, f"unresolved merge conflict marker found: {relative}")
         if path.suffix == ".json":
             try:
                 json.loads(text)

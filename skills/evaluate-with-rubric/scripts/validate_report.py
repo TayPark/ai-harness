@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a ChatGPT report and compute its local decision."""
+"""Validate an evaluation report against a packet and compute its local decision."""
 
 from __future__ import annotations
 
@@ -47,6 +47,11 @@ def main() -> int:
         default="v1",
         help="select report schema version (default: v1; v2 requires report_schema_version 2.0 and judge_metadata)",
     )
+    parser.add_argument(
+        "--strict-pass",
+        action="store_true",
+        help="exit with code 1 when a valid report's decision is not PASS",
+    )
     args = parser.parse_args()
 
     try:
@@ -83,6 +88,8 @@ def main() -> int:
         emit("INVALID", errors=report_errors)
         return 1
     emit("VALID", decision=decision, counts=counts)
+    if args.strict_pass and decision != "PASS":
+        return 1
     return 0
 
 

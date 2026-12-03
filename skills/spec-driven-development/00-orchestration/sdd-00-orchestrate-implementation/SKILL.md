@@ -82,6 +82,11 @@ Include these fields:
 
 Use the same record as the index for Executor progress. If project conventions require a separate detailed phase log, link it from this record and keep both statuses consistent.
 
+### ID Crosswalk and Runtime Boundary
+
+- **1:1 ID Crosswalk**: Map SDD planning IDs to core harness `stage_refs` by matching numeric suffix (`NN`): `R-NN` (`REQ-NN` specification), `AC-NN` / `T-NN` (`PLAN-NN` acceptance and task slice), `IMPL-NN` (execution slice), `V-NN` (`VER-NN` verification slice), and `OP-NN` (post-deployment operation slice).
+- **Artifact Boundary**: Store formal SDD workflow records, gate reports, traces, and typed `approval_record` files under `.sdd-local/runs/<workflow_id>/`. Keep runtime core handoff envelopes separate under `.work/handoffs/<run_id>/`; reference SDD gate or approval IDs by hash/ID rather than duplicating `.sdd-local/` state into `.work/handoffs/`.
+
 ## Workflow record path validation
 
 - Require `workflow_id` to be a valid UUID. Reject other values. Do not sanitize them.
