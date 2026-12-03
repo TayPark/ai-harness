@@ -1,13 +1,13 @@
 # HITL-First Routing and Benchmark Policy
 
-## Human-in-the-Loop (HITL) Decision Gates
+## Human-in-the-Loop (HITL) SDLC Decision Gates
 
-Multi-agent execution centers on 4 explicit human gates rather than open-ended autonomy:
+Multi-agent execution centers on 4 explicit binary (`PASS`/`FAIL`) SDLC gates aligned by numbered slices (`REQ-nn` <-> `PLAN-nn` <-> `IMPL-nn` <-> `VER-nn` <-> `OP-nn`) and risk tier (`T1 Low`, `T2 Standard`, `T3 High`):
 
-1. **Plan and Consent Gate**: Human approves scope, `write_scope` boundaries, and any state-mutating or destructive operations.
-2. **Execution Checkpoint Gate**: Orchestrator verifies `git diff --name-only <base_sha>` against `write_scope` and confirms targeted tests pass before freezing a candidate revision.
-3. **Independent Review Gate**: A separate Reviewer model inspects the frozen revision read-only and returns `ReviewVerdict`.
-4. **Mutation / Release Gate**: Human explicitly approves remote pushes, merges, deployments, or external data mutations.
+1. **Stage 1: Requirement & Plan Consent Gate (`R1`-`R7`)**: Human approves risk tier, numbered requirements (`REQ-nn` <-> `PLAN-nn`) with binary acceptance criteria, `write_scope` boundaries, and any state-mutating or destructive operations.
+2. **Stage 2: Implementation Checkpoint Gate (`I1`-`I7`)**: Orchestrator runs `harness.py check-scope` (`git diff --name-only <base_sha>`) against `write_scope`, confirms targeted tests and stateful rollback/recovery checks (`I6`) pass, and freezes `target_revision`.
+3. **Stage 3: Independent Verification & Release Preflight Gate (`V1`-`V7`)**: A separate Reviewer/Verifier (mandatory independence for `T2`/`T3`) inspects the frozen revision read-only, checks numbered `alignment_slices` (`REQ-nn` <-> `PLAN-nn` <-> `IMPL-nn` <-> `VER-nn`), verifies rollback/alert preflight (`V7`), and returns `ReviewVerdict`. Human explicitly approves remote pushes, merges, deployments, or external mutations (`human_signoff: true` mandatory for `T3`).
+4. **Stage 4: Operation Observation & Handover Gate (`O1`-`O7`)**: For deployed changes, verify post-deploy observation window (`OP-nn` SLI/SLO, capacity/cost headroom, rollback/incident readiness) and close corrective actions/handover before marking production complete.
 
 ## Empirical Model-to-Role Selection
 

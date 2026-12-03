@@ -1,6 +1,6 @@
 {
   "skill_version": "1.0.0",
-  "rubric_version": "1.0.0",
+  "rubric_version": "2.0.0",
   "assessment_id": "poor-prompt",
   "input": {
     "source_id": "poor-prompt",
@@ -9,10 +9,16 @@
     "source_usable": true
   },
   "policy": {
-    "overall_min": 90,
-    "interface_min": 4,
-    "testability_min": 4,
-    "reproducibility_min": 4
+    "blocking_dimensions": [
+      "clarity",
+      "completeness",
+      "decomposition",
+      "interface_contracts",
+      "implementability",
+      "testability",
+      "reproducibility",
+      "agent_executability"
+    ]
   },
   "requirements": [
     {
@@ -36,9 +42,6 @@
   "dimensions": [
     {
       "dimension_id": "clarity",
-      "weight": 10,
-      "score": 1,
-      "weighted_score": 2.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -49,19 +52,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for clarity"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify clarity with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "clarity failed pass_boundary (prior score 1/5)"
       ]
     },
     {
       "dimension_id": "completeness",
-      "weight": 10,
-      "score": 1,
-      "weighted_score": 2.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -72,19 +76,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for completeness"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify completeness with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "completeness failed pass_boundary (prior score 1/5)"
       ]
     },
     {
       "dimension_id": "decomposition",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -95,19 +100,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for decomposition"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify decomposition with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "decomposition failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "interface_contracts",
-      "weight": 15,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -118,19 +124,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for interface_contracts"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify interface_contracts with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "interface_contracts failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "implementability",
-      "weight": 10,
-      "score": 1,
-      "weighted_score": 2.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -141,19 +148,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for implementability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify implementability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "implementability failed pass_boundary (prior score 1/5)"
       ]
     },
     {
       "dimension_id": "testability",
-      "weight": 15,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -164,19 +172,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for testability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify testability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "testability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "reproducibility",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -187,19 +196,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for reproducibility"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify reproducibility with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reproducibility failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "reliability",
-      "weight": 5,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -210,19 +220,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for reliability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify reliability with executable acceptance evidence"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reliability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "observability",
-      "weight": 5,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -233,19 +244,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for observability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify observability with executable acceptance evidence"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "observability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "agent_executability",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Build a useful app quickly. Make it good.",
@@ -256,12 +268,16 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for agent_executability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify agent_executability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "agent_executability failed pass_boundary (prior score 0/5)"
       ]
     }
   ],
@@ -304,7 +320,7 @@
     }
   ],
   "acceptance_gates": {
-    "overall": false,
+    "all_blocking_dimensions": false,
     "interface_contracts": false,
     "testability": false,
     "reproducibility": false,
@@ -312,7 +328,6 @@
     "component_readiness": true
   },
   "reviewer_disagreements": [],
-  "total_score": 6.0,
   "status": "NEEDS_REVISION",
   "reassessment": null,
   "run_metadata": {
@@ -346,5 +361,10 @@
   "gate_name": "SPECIFICATION_ASSESSMENT",
   "input_hash": "939ecf9bf9d81d7ab08d4c2c6cb18cc2b25120779a930155dabd750da68feaf2",
   "hash_method": "stdlib-json-v1-no-report_hash",
-  "report_hash": "9b800aeb0761ba249743455e41603a0e83bd59b168d4d3b1cabe38dd1be50d24"
+  "report_hash": "3bb41672ac7920f87208b4716bd2907958f5807d985eb83744e077cb385ec3d5",
+  "summary_counts": {
+    "passed_count": 0,
+    "failed_blocking_count": 8,
+    "failed_advisory_count": 2
+  }
 }

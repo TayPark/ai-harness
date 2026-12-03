@@ -30,9 +30,13 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "schema_version": "1.0",
   "task_id": "T-01",
   "role": "implementer | reviewer | scout",
+  "risk_tier": "T1 | T2 | T3",
+  "slice_id": "01",
+  "stage_refs": ["REQ-01", "PLAN-01"],
   "base_sha": "git-commit-sha",
   "consent_ref": "user-request-or-approved-plan-id",
   "objective": "Single bounded objective",
+  "acceptance_criteria": ["pass_boundary condition for REQ-01"],
   "write_scope": ["path/to/allowed_file.py"],
   "inputs": [],
   "constraints": [],
@@ -54,6 +58,8 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "schema_version": "1.0",
   "task_id": "T-01",
   "role": "implementer",
+  "slice_id": "01",
+  "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01"],
   "model_used": "model-identifier",
   "status": "complete | incomplete | blocked",
   "stop_reason": "completed | max_iterations | max_duration | max_tokens | max_cost | two_strike_halt | scope_violation | consent_required | env_blocked",
@@ -61,6 +67,11 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "summary": "Concise factual summary",
   "changed_files": [],
   "evidence": ["command -> observed output"],
+<<<<<<< HEAD
+=======
+  "rollback_note": "Rollback or forward-recovery verification for stateful changes",
+  "artifacts": [],
+>>>>>>> feat/binary-pass-fail-rubrics
   "assumptions": [],
   "limitations": [],
   "open_questions": [],
@@ -76,14 +87,36 @@ Emitting decision fields first assumes verification or hidden reasoning complete
 {
   "schema_version": "1.0",
   "task_id": "T-01",
+  "slice_id": "01",
   "target_revision": "frozen-commit-or-tree-hash",
   "reviewer_model": "model-identifier",
+  "independent_verifier": true,
   "verdict": "PASS | FAIL | INCONCLUSIVE | BLOCKED",
+  "alignment_slices": [
+    {"slice_id": "01", "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01"], "status": "PASS", "rationale": "Slice 01 aligned"}
+  ],
   "critical_findings": [],
   "non_blocking_notes": [],
   "checks_run": [],
   "cache_cohort": "ro | rw | verify | none",
   "cache_metrics": {"input_tokens": 0, "cached_read_tokens": 0, "cache_write_tokens": 0}
+}
+```
+
+### `OperationClosurePacket` (Operator / Orchestrator -> Stage 4 Gate)
+
+```json
+{
+  "schema_version": "1.0",
+  "task_id": "T-01",
+  "op_slice_id": "01",
+  "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01", "OP-01"],
+  "observation_window_complete": true,
+  "slo_met": true,
+  "cost_within_ceiling": true,
+  "incident_ids": [],
+  "postmortem_closed": true,
+  "status": "PASS | FAIL | PENDING_OBSERVATION"
 }
 ```
 
@@ -136,7 +169,7 @@ Reference only when a custom runner invokes provider APIs directly (CLI hosts ma
 ## Mechanical Validation and Runtime Hook Enforcement
 
 - Freeze deterministic Layer 3 snapshots with `python3 harness/scripts/harness.py freeze-prefix --output <path> --input <f1> [<f2> ...]`.
-- Validate every emitted JSON envelope, tier key ordering (Identity -> Decision/Status -> Details/Evidence -> Data Plane Pointers & Telemetry), optional `budget` bounds, optional `stop_reason` enum, and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
+- Validate every emitted JSON envelope, tier key ordering (Identity -> Decision/Status -> Details/Evidence -> Data Plane Pointers & Telemetry), optional `budget` bounds, optional `stop_reason` enum, `OperationClosurePacket` Stage 4 closure rules, and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`. Pass `--implementer-packet <return.json>` when validating a `ReviewVerdict` to cross-check `target_revision` and block same-session/same-model self-certification (`V5`).
 - Verify worker `write_scope` compliance before review or integration with `python3 harness/scripts/harness.py check-scope <task_request.json> --repo <dir>`.
 - Track stateful strikes and budget consumption in `.work/handoffs/<run_id>/.state.json` (written by the orchestrator). `validate-packet <file> [--state-file <path>]` reads `--state-file`, or that default path under the current directory when the packet `run_id` has a state file, and fails with `stop_reason=two_strike_halt` (`consecutive_failures >= 2`) or the matching budget `stop_reason` (iterations, duration, tokens, cost against `TaskRequest.budget`).
 - Enforce runtime boundaries on Antigravity via `harness.py` hook subcommands:

@@ -20,20 +20,22 @@ def make_report(packet: dict, *, optional_na: bool = False) -> dict:
     spec = packet["rubric"]["target_types"][packet["target_type"]]
     ref = packet["evidence"][0]["id"]
     dimensions = []
+    passed = 0
     for rule in spec["dimensions"]:
         if optional_na and rule["applicability"] == "optional":
             dimensions.append({
-                "id": rule["id"], "status": "NOT_APPLICABLE", "score": None,
+                "id": rule["id"], "status": "NOT_APPLICABLE",
                 "evidence_refs": [], "rationale": "Not in the stated task scope.",
             })
         else:
+            passed += 1
             dimensions.append({
-                "id": rule["id"], "status": "SCORED", "score": 4,
-                "evidence_refs": [ref], "rationale": "The cited target evidence meets this criterion.",
+                "id": rule["id"], "status": "PASS",
+                "evidence_refs": [ref], "rationale": "The cited target evidence meets pass_boundary.",
             })
     conditions = [{
         "id": rule["id"], "status": "CLEAR", "evidence_refs": [ref],
-        "rationale": "The cited target evidence shows no trigger.",
+        "rationale": "The cited target evidence satisfies clear_boundary.",
     } for rule in spec["critical_conditions"]]
     report = {
         "packet_id": packet["packet_id"],
@@ -41,7 +43,12 @@ def make_report(packet: dict, *, optional_na: bool = False) -> dict:
         "target_type": packet["target_type"],
         "dimensions": dimensions,
         "critical_conditions": conditions,
-        "summary": {"weighted_score": 100, "decision": "PASS"},
+        "summary": {
+            "passed_count": passed,
+            "failed_blocking_count": 0,
+            "failed_advisory_count": 0,
+            "decision": "PASS",
+        },
     }
     return report
 
@@ -134,23 +141,63 @@ class WorkflowTests(unittest.TestCase):
 
     def test_report_accepts_optional_not_applicable_dimension(self) -> None:
         report = make_report(self.packet, optional_na=True)
-        errors, score, decision = evaluate_report(self.packet, report)
+        errors, counts, decision = evaluate_report(self.packet, report)
         self.assertEqual([], errors)
-        self.assertEqual(100, score)
+        self.assertEqual({"passed_count": 4, "failed_blocking_count": 0, "failed_advisory_count": 0}, counts)
         self.assertEqual("PASS", decision)
 
-    def test_threshold_and_weighted_score_are_calculated_locally(self) -> None:
+    def test_blocking_fail_blocks_pass_while_advisory_fail_allows_pass(self) -> None:
         report = make_report(self.packet)
-        for dimension in report["dimensions"]:
-            dimension["score"] = 3
-        report["summary"].update(weighted_score=75, decision="FAIL")
-        errors, score, decision = evaluate_report(self.packet, report)
+        # maintainability is ADVISORY
+        for dim in report["dimensions"]:
+            if dim["id"] == "maintainability":
+                dim["status"] = "FAIL"
+        report["summary"].update(passed_count=4, failed_blocking_count=0, failed_advisory_count=1, decision="PASS")
+        errors, counts, decision = evaluate_report(self.packet, report)
         self.assertEqual([], errors)
-        self.assertEqual(75, score)
+        self.assertEqual({"passed_count": 4, "failed_blocking_count": 0, "failed_advisory_count": 1}, counts)
+        self.assertEqual("PASS", decision)
+
+        # correctness is BLOCKING
+        report["dimensions"][0]["status"] = "FAIL"
+        report["summary"].update(passed_count=3, failed_blocking_count=1, failed_advisory_count=1, decision="FAIL")
+        errors, counts, decision = evaluate_report(self.packet, report)
+        self.assertEqual([], errors)
+        self.assertEqual({"passed_count": 3, "failed_blocking_count": 1, "failed_advisory_count": 1}, counts)
         self.assertEqual("FAIL", decision)
+
         report["summary"]["decision"] = "PASS"
         errors, _, _ = evaluate_report(self.packet, report)
         self.assertTrue(any("locally calculated FAIL" in error for error in errors))
+
+    def test_alignment_slices_enforce_numbered_stage_consistency(self) -> None:
+        report = make_report(self.packet)
+        ref = self.packet["evidence"][0]["id"]
+        report["alignment_slices"] = [
+            {
+                "slice_id": "01",
+                "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01"],
+                "status": "PASS",
+                "evidence_refs": [ref],
+                "rationale": "REQ-01 aligns with PLAN-01 and IMPL-01.",
+            }
+        ]
+        errors, _, decision = evaluate_report(self.packet, report)
+        self.assertEqual([], errors)
+        self.assertEqual("PASS", decision)
+
+        # Mismatched number inside slice_id 01 is rejected
+        report["alignment_slices"][0]["stage_refs"] = ["REQ-01", "PLAN-02"]
+        errors, _, _ = evaluate_report(self.packet, report)
+        self.assertTrue(any("does not match slice number 01" in error for error in errors))
+
+        # Failed alignment slice forces FAIL
+        report["alignment_slices"][0]["stage_refs"] = ["REQ-01", "PLAN-01", "IMPL-01"]
+        report["alignment_slices"][0]["status"] = "FAIL"
+        report["summary"]["decision"] = "FAIL"
+        errors, _, decision = evaluate_report(self.packet, report)
+        self.assertEqual([], errors)
+        self.assertEqual("FAIL", decision)
 
     def test_missing_or_unknown_evidence_reference_is_rejected(self) -> None:
         report = make_report(self.packet)
@@ -166,15 +213,15 @@ class WorkflowTests(unittest.TestCase):
 
     def test_required_dimension_cannot_be_not_applicable(self) -> None:
         report = make_report(self.packet)
-        report["dimensions"][0].update(status="NOT_APPLICABLE", score=None, evidence_refs=[])
+        report["dimensions"][0].update(status="NOT_APPLICABLE", evidence_refs=[])
         errors, _, _ = evaluate_report(self.packet, report)
         self.assertTrue(any("required dimension" in error for error in errors))
 
-    def test_out_of_range_score_is_rejected(self) -> None:
+    def test_invalid_dimension_status_is_rejected(self) -> None:
         report = make_report(self.packet)
-        report["dimensions"][0]["score"] = 5
+        report["dimensions"][0]["status"] = "SCORED"
         errors, _, _ = evaluate_report(self.packet, report)
-        self.assertTrue(any("integer from 0 through 4" in error for error in errors))
+        self.assertTrue(any("invalid status" in error for error in errors))
 
     def test_false_pass_over_triggered_critical_condition_is_rejected(self) -> None:
         report = make_report(self.packet)
@@ -186,13 +233,13 @@ class WorkflowTests(unittest.TestCase):
     def test_insufficient_required_evidence_cannot_pass(self) -> None:
         report = make_report(self.packet)
         report["dimensions"][0].update(
-            status="INSUFFICIENT_EVIDENCE", score=None, evidence_refs=[],
+            status="INSUFFICIENT_EVIDENCE", evidence_refs=[],
             rationale="The packet does not contain the needed check result.",
         )
-        report["summary"]["decision"] = "INCONCLUSIVE"
-        errors, score, decision = evaluate_report(self.packet, report)
+        report["summary"].update(passed_count=4, decision="INCONCLUSIVE")
+        errors, counts, decision = evaluate_report(self.packet, report)
         self.assertEqual([], errors)
-        self.assertEqual(100, score)
+        self.assertEqual({"passed_count": 4, "failed_blocking_count": 0, "failed_advisory_count": 0}, counts)
         self.assertEqual("INCONCLUSIVE", decision)
 
     def test_target_change_makes_packet_stale(self) -> None:
@@ -203,10 +250,10 @@ class WorkflowTests(unittest.TestCase):
         self.packet["evidence"][0]["content"] = "changed"
         self.assertTrue(any("packet id" in error for error in packet_errors(self.packet)))
 
-    def test_bad_rubric_weight_sum_is_rejected(self) -> None:
+    def test_missing_rubric_boundary_is_rejected(self) -> None:
         rubric = json.loads(json.dumps(DEFAULT_RUBRIC))
-        rubric["target_types"]["code"]["dimensions"][0]["weight"] -= 1
-        self.assertTrue(any("sum to 100" in error for error in validate_rubric(rubric)))
+        rubric["target_types"]["code"]["dimensions"][0]["pass_boundary"] = ""
+        self.assertTrue(any("pass_boundary" in error for error in validate_rubric(rubric)))
 
     def test_duplicate_json_keys_are_rejected(self) -> None:
         path = self.root / "duplicate.json"
@@ -231,7 +278,10 @@ class WorkflowTests(unittest.TestCase):
         ], capture_output=True, text=True, check=False)
         self.assertEqual(0, validate.returncode, validate.stdout + validate.stderr)
         self.assertEqual({
-            "validation_status": "VALID", "decision": "PASS", "weighted_score": 100, "errors": [],
+            "validation_status": "VALID",
+            "decision": "PASS",
+            "counts": {"passed_count": 5, "failed_blocking_count": 0, "failed_advisory_count": 0},
+            "errors": [],
         }, json.loads(validate.stdout))
 
 

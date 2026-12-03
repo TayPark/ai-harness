@@ -1,6 +1,6 @@
 {
   "skill_version": "1.0.0",
-  "rubric_version": "1.0.0",
+  "rubric_version": "2.0.0",
   "assessment_id": "unseen-csv-sum",
   "input": {
     "source_id": "unseen-csv-sum",
@@ -9,10 +9,16 @@
     "source_usable": true
   },
   "policy": {
-    "overall_min": 90,
-    "interface_min": 4,
-    "testability_min": 4,
-    "reproducibility_min": 4
+    "blocking_dimensions": [
+      "clarity",
+      "completeness",
+      "decomposition",
+      "interface_contracts",
+      "implementability",
+      "testability",
+      "reproducibility",
+      "agent_executability"
+    ]
   },
   "requirements": [
     {
@@ -185,9 +191,6 @@
   "dimensions": [
     {
       "dimension_id": "clarity",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Implement a Python CLI that reads a UTF-8 CSV file and prints the sum of the amount column.",
@@ -196,15 +199,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "completeness",
-      "weight": 10,
-      "score": 3,
-      "weighted_score": 6.0,
       "evidence": [
         {
           "quote": "Invalid decimal values must fail. The error exit code and stderr schema require product-owner approval.",
@@ -215,19 +217,20 @@
       "evidence_gaps": [
         "Error semantics, rounding, or complete verification controls remain unspecified"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Do not infer unresolved behavior"
       ],
       "recommended_changes": [
         "Specify missing behavior with approved decision and fixtures"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "completeness failed pass_boundary (prior score 3/5)"
       ]
     },
     {
       "dimension_id": "decomposition",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Implement parser first, then CLI. Verifier owns independent parser-to-CLI integration checks.",
@@ -236,15 +239,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "interface_contracts",
-      "weight": 15,
-      "score": 3,
-      "weighted_score": 9.0,
       "evidence": [
         {
           "quote": "Invalid decimal values must fail. The error exit code and stderr schema require product-owner approval.",
@@ -255,19 +257,20 @@
       "evidence_gaps": [
         "Error semantics, rounding, or complete verification controls remain unspecified"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Do not infer unresolved behavior"
       ],
       "recommended_changes": [
         "Specify missing behavior with approved decision and fixtures"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "interface_contracts failed pass_boundary (prior score 3/5)"
       ]
     },
     {
       "dimension_id": "implementability",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Use Python 3.11.9 and only the standard library. Network access and file writes are excluded.",
@@ -276,15 +279,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "testability",
-      "weight": 15,
-      "score": 3,
-      "weighted_score": 9.0,
       "evidence": [
         {
           "quote": "Acceptance: rows 1.25 and 2.50 produce 3.75. Empty data produces 0.00.",
@@ -295,19 +297,20 @@
       "evidence_gaps": [
         "Error semantics, rounding, or complete verification controls remain unspecified"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Do not infer unresolved behavior"
       ],
       "recommended_changes": [
         "Specify missing behavior with approved decision and fixtures"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "testability failed pass_boundary (prior score 3/5)"
       ]
     },
     {
       "dimension_id": "reproducibility",
-      "weight": 10,
-      "score": 3,
-      "weighted_score": 6.0,
       "evidence": [
         {
           "quote": "Run python -m unittest. Record fixture hash, Python version, command and exit status.",
@@ -318,19 +321,20 @@
       "evidence_gaps": [
         "Error semantics, rounding, or complete verification controls remain unspecified"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Do not infer unresolved behavior"
       ],
       "recommended_changes": [
         "Specify missing behavior with approved decision and fixtures"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reproducibility failed pass_boundary (prior score 3/5)"
       ]
     },
     {
       "dimension_id": "reliability",
-      "weight": 5,
-      "score": 2,
-      "weighted_score": 2.0,
       "evidence": [
         {
           "quote": "Invalid decimal values must fail. The error exit code and stderr schema require product-owner approval.",
@@ -341,19 +345,20 @@
       "evidence_gaps": [
         "Error semantics, rounding, or complete verification controls remain unspecified"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Do not infer unresolved behavior"
       ],
       "recommended_changes": [
         "Specify missing behavior with approved decision and fixtures"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reliability failed pass_boundary (prior score 2/5)"
       ]
     },
     {
       "dimension_id": "observability",
-      "weight": 5,
-      "score": 3,
-      "weighted_score": 3.0,
       "evidence": [
         {
           "quote": "Run python -m unittest. Record fixture hash, Python version, command and exit status.",
@@ -364,19 +369,20 @@
       "evidence_gaps": [
         "Error semantics, rounding, or complete verification controls remain unspecified"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Do not infer unresolved behavior"
       ],
       "recommended_changes": [
         "Specify missing behavior with approved decision and fixtures"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "observability failed pass_boundary (prior score 3/5)"
       ]
     },
     {
       "dimension_id": "agent_executability",
-      "weight": 10,
-      "score": 4,
-      "weighted_score": 8.0,
       "evidence": [
         {
           "quote": "Implement parser first, then CLI. Verifier owns independent parser-to-CLI integration checks.",
@@ -385,9 +391,11 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     }
   ],
   "components": [
@@ -666,7 +674,7 @@
     }
   ],
   "acceptance_gates": {
-    "overall": false,
+    "all_blocking_dimensions": false,
     "interface_contracts": false,
     "testability": false,
     "reproducibility": false,
@@ -674,7 +682,6 @@
     "component_readiness": true
   },
   "reviewer_disagreements": [],
-  "total_score": 67.0,
   "status": "NEEDS_REVISION",
   "reassessment": null,
   "run_metadata": {
@@ -715,5 +722,10 @@
   "gate_name": "SPECIFICATION_ASSESSMENT",
   "input_hash": "b7934ecef14ba77513dceb2dd83dd871ced2f98bea324189b14639df61c6e883",
   "hash_method": "stdlib-json-v1-no-report_hash",
-  "report_hash": "1d9a8f9693038ecda5e2e8d30671c06cd45c3b69b5085dd7acf6f692ba6740ca"
+  "report_hash": "7a04c3c1f9c412149b147e67e1515d6fd6c059be5b7ab66258895fdbbb2a407e",
+  "summary_counts": {
+    "passed_count": 4,
+    "failed_blocking_count": 4,
+    "failed_advisory_count": 2
+  }
 }

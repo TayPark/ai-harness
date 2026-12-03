@@ -18,22 +18,22 @@ Revised after dual independent review over the initial v1.0 architecture.
 
 ## 1. Foundational Claims (`C1`–`C7`, Revised)
 
-### C1. Common 0–4 Ordinal Scale with Disqualifier Dominance & Calibrated Baselines
-| Score | Classification | General Interpretation |
+### C1. Common Binary Pass/Fail Model with Explicit Boundaries
+| Status | Classification | General Interpretation |
 | --- | --- | --- |
-| **0** | Unacceptable | Verified fundamental failure, contradiction, or absence of a mandatory control (overrides any positive partial anchors in the same dimension). |
-| **1** | Weak | Minimal evidence; substantial deficiencies remain. |
-| **2** | Partial | Core mechanism present, but meaningful gaps remain. |
-| **3** | Baseline | All essential dimension-specific criteria demonstrated by valid evidence. |
-| **4** | Robust | Baseline plus demonstrable resilience, adversarial coverage, or stronger independent assurance. |
+| **PASS** | Meets Boundary | All `pass_boundary` conditions for the dimension are demonstrated by valid, version-bound evidence and no `fail_boundary` condition applies. |
+| **FAIL** | Violates Boundary | One or more `fail_boundary` conditions apply, or a required `pass_boundary` condition is unmet. |
+| **INSUFFICIENT_EVIDENCE** | Unverified | Required version-bound evidence is absent or unverifiable; never guess `PASS` or `FAIL`. |
+| **NOT_APPLICABLE** | Exempted | Dimension is `conditional_optional` (`I6` or `O4`) and covered by an active, unexpired approved exception. |
 
-- Anchors are evaluated conjunctively (all applicable conditions must hold). Intermediate/fractional scores are prohibited.
-- Pre-declared Conditional Clauses: Whenever an anchor references *"applicable"* controls (e.g., concurrency, migrations, latency), the change's pre-approved Risk & Domain Profile must declare which controls apply before scoring begins.
+- Every dimension defines `pass_boundary`, `fail_boundary`, and `edge_cases` explicitly in `rubrics/sdlc-stages.json`. Numeric scores (`0-4`) and weighted averages are prohibited.
+- Pre-declared Conditional Clauses: Whenever a boundary references *"applicable"* controls (e.g., concurrency, migrations, latency), the change's pre-approved Risk & Domain Profile must declare which controls apply before evaluation begins.
+- Numbered Alignment Slices: Cross-stage artifacts carry matching numeric IDs (`REQ-01` <-> `PLAN-01` <-> `IMPL-01` <-> `VER-01` <-> `OP-01`) so evaluators verify each slice independently without long-text drift.
 
-### C2. Independent Score, Non-Compensatory Gates, & Applicability Discipline
-- Weighted score is a supporting indicator (`S = (sum(w_i * s_i) / (4 * sum(w_i))) * 100` over applicable scored dimensions), **never** a substitute for critical gates.
+### C2. Non-Compensatory Risk-Tier Blocking & Applicability Discipline
+- A `PASS` on one dimension **never** compensates for a `FAIL` on a tier-blocking dimension or a `TRIGGERED` critical condition.
 - Dimensions carry an explicit applicability tag: `required` or `conditional_optional` (only `conditional_optional` dimensions may become `NOT_APPLICABLE`, with pre-approved justification recorded in `exceptions[]`).
-- When mandatory dimensions have `INSUFFICIENT_EVIDENCE`, only trigger an early aggregate-score `FAIL` if **`max_achievable_score` (substituting `4` for uninspected dimensions) is still `< threshold`**; otherwise return `INCONCLUSIVE` unless a hard fail or observed dimension floor already failed.
+- Tier-blocking rules: `T1 Low` blocks on critical (`†`) dimensions only; `T2 Standard` blocks on all dimensions except advisory tail dimensions (`R7`, `I7`, `O7`, and none at Verification); `T3 High` blocks on all applicable dimensions plus requires `human_signoff: true`.
 
 ### C3. Generalized Version-Bound Evidence Contract
 Every finding and gate verdict must reference immutable records in `evidence_records[]` with:
@@ -72,16 +72,16 @@ Note: A digest proves identity/integrity, not semantic adequacy or truth.
 ### C5. Deterministic Risk Tier Assignment (`T1`–`T3`) & Proportionate Profiles
 Assign and record the risk tier **before** evaluation (highest applicable tier wins; escalate automatically if scope/risk increases):
 
-| Risk Tier | Automatic Classification Triggers | Advancement Policy (Reconciled with `3 = 75` Scale) |
+| Risk Tier | Automatic Classification Triggers | Advancement Policy (Binary Tier-Blocking Sets) |
 | --- | --- | --- |
-| **T1 — Low** | Isolated, fully reversible internal change; no PII/financial/safety impact; no external exposure or privileged tools. | Weighted score `>= 75` (Verification `>= 75`, calibrated per profile); all mandatory dimensions `>= 2`; uses **streamlined T1 evidence** (e.g., inherits platform DR/telemetry baseline where unchanged). |
-| **T2 — Standard** | Production user-facing services, normal business data, non-trivial state transitions, or shared platform libraries. | Weighted score `>= 75` (Verification `>= 80`); all mandatory dimensions `>= 2`; **all critical dimensions (`†`) `>= 3`**. |
-| **T3 — High** | Sensitive/PII/regulated data, financial or safety impact, irreversible migrations/actions, external internet auth boundaries, or privileged autonomous agents. | Weighted score `>= 80` (Verification `>= 85`, requiring `4` on at least 2 designated `†` dimensions per stage); **all mandatory dimensions `>= 3`**; mandatory independent human sign-off. |
+| **T1 — Low** | Isolated, fully reversible internal change; no PII/financial/safety impact; no external exposure or privileged tools. | All critical (`†`) dimensions `PASS`; non-critical dimensions are `ADVISORY`; all hard-fails `CLEAR`; uses **streamlined T1 evidence**. |
+| **T2 — Standard** | Production user-facing services, normal business data, non-trivial state transitions, or shared platform libraries. | All dimensions except advisory tail (`R7`, `I7`, `O7`; none at Verification) `PASS`; all hard-fails `CLEAR`; all `alignment_slices` (when present) `PASS`. |
+| **T3 — High** | Sensitive/PII/regulated data, financial or safety impact, irreversible migrations/actions, external internet auth boundaries, or privileged autonomous agents. | **Every** applicable dimension `PASS`; all hard-fails `CLEAR`; non-empty `evidence_records` registry; mandatory independent `human_signoff: true`. |
 
 *(Note: Numerical thresholds require empirical calibration against adjudicated cases per Section 7 before enforcing as organizational policy.)*
 
 ### C6. Standardized State Enums & Unreachable-Bug-Free Precedence
-- Dimension Status Enum: `SCORED | NOT_APPLICABLE | INSUFFICIENT_EVIDENCE`
+- Dimension Status Enum: `PASS | FAIL | NOT_APPLICABLE | INSUFFICIENT_EVIDENCE`
 - Critical Condition / Gate Enum: `CLEAR | TRIGGERED | UNKNOWN | NOT_APPLICABLE`
 - Stage Verdict Enum: `PASS | FAIL | INCONCLUSIVE | PENDING_OBSERVATION | STALE`
 
@@ -89,15 +89,15 @@ Assign and record the risk tier **before** evaluation (highest applicable tier w
 ```python
 if subject_or_evidence_invalidated_by_change:
     decision = "STALE"
-elif any_confirmed_hard_fail or any_confirmed_scoring_gate_failure or max_achievable_score < stage_threshold:
+elif any_confirmed_hard_fail or any_tier_blocking_dimension_fail or any_alignment_slice_fail:
     decision = "FAIL"
-elif non_observation_mandatory_evidence_incomplete or any_non_observation_critical_gate_unknown:
+elif non_observation_mandatory_evidence_incomplete or any_non_observation_critical_gate_unknown or any_alignment_slice_incomplete:
     decision = "INCONCLUSIVE"
 elif stage == "operation" and observation_window_or_sample_incomplete:
     # Pre-window operational readiness (O2/O3/O4/O5) must be verified; only longitudinal O1/O6/O7 exposure is pending
     decision = "PENDING_OBSERVATION"
-elif weighted_score < stage_threshold:
-    decision = "FAIL"
+elif risk_tier == "T3" and not human_signoff:
+    decision = "INCONCLUSIVE"
 else:
     decision = "PASS"
 ```

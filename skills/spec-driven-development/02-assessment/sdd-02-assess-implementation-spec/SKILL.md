@@ -60,14 +60,7 @@ A gated assessment also sets `gate_name`. Use `SPECIFICATION_ASSESSMENT` for the
 The comparison ID must match the same pattern and differ from `source_id` without
 case sensitivity. Reject comparison-only inputs in other modes.
 
-`rubric_version` defaults to `1.0.0`. `policy` is an optional partial override
-of `overall_min`, `interface_min`, `testability_min`, and `reproducibility_min`.
-Use rubric defaults for omitted thresholds. Reject unknown keys, booleans, wrong
-types, and out-of-range values; `overall_min` is 0–100 and the other thresholds
-are integers from 0–5. Validate `max_refinement_rounds` as an exact integer from
-1 through 5, with default 3. Reject booleans, non-integers, and out-of-range
-values. Use this input only in `REFINE_REASSESS`. `available_capabilities` and
-`output_directory` are optional.
+`rubric_version` defaults to `2.0.0` (binary `PASS`/`FAIL` with explicit boundaries). `policy` is an optional override of `blocking_dimensions` (an array of dimension IDs that must always include `interface_contracts`, `testability`, and `reproducibility`; default is all 8 blocking dimensions). Reject unknown keys, booleans, wrong types, and unknown dimension IDs. Validate `max_refinement_rounds` as an exact integer from 1 through 5, with default 3. Reject booleans, non-integers, and out-of-range values. Use this input only in `REFINE_REASSESS`. `available_capabilities` and `output_directory` are optional.
 
 Reject a missing or non-string source, text that cannot be encoded as UTF-8,
 unsupported modes, invalid IDs, malformed policy, invalid refinement limits,

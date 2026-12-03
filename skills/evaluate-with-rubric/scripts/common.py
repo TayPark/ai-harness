@@ -91,22 +91,19 @@ def validate_rubric(rubric: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(rubric, dict):
         return ["rubric must be a JSON object"]
-    if set(rubric) != {"rubric_id", "version", "score_scale", "passing_threshold", "score_guide", "target_types"}:
-        errors.append("rubric must contain only rubric_id, version, score_scale, passing_threshold, score_guide, target_types")
+    if set(rubric) != {"rubric_id", "version", "evaluation_mode", "verdict_guide", "target_types"}:
+        errors.append("rubric must contain only rubric_id, version, evaluation_mode, verdict_guide, target_types")
     for key in ("rubric_id", "version"):
         if not isinstance(rubric.get(key), str) or not rubric[key].strip():
             errors.append(f"rubric.{key} must be a non-empty string")
-    scale = rubric.get("score_scale")
-    if not isinstance(scale, dict) or set(scale) != {"min", "max"} or type(scale.get("min")) is not int or type(scale.get("max")) is not int or scale != {"min": 0, "max": 4}:
-        errors.append("rubric.score_scale must be exactly {min: 0, max: 4}")
-    threshold = rubric.get("passing_threshold")
-    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 <= threshold <= 100:
-        errors.append("rubric.passing_threshold must be a number from 0 through 100")
-    guide = rubric.get("score_guide")
-    if not isinstance(guide, dict) or set(guide) != {str(n) for n in range(5)} or not all(
+    if rubric.get("evaluation_mode") != "binary":
+        errors.append("rubric.evaluation_mode must be 'binary'")
+    guide = rubric.get("verdict_guide")
+    expected_guide = {"PASS", "FAIL", "INSUFFICIENT_EVIDENCE", "NOT_APPLICABLE"}
+    if not isinstance(guide, dict) or set(guide) != expected_guide or not all(
         isinstance(value, str) and value.strip() for value in guide.values()
     ):
-        errors.append("rubric.score_guide must define non-empty guidance for scores 0 through 4")
+        errors.append("rubric.verdict_guide must define non-empty guidance for PASS, FAIL, INSUFFICIENT_EVIDENCE, NOT_APPLICABLE")
     target_types = rubric.get("target_types")
     if not isinstance(target_types, dict) or not target_types:
         errors.append("rubric.target_types must be a non-empty object")
@@ -126,9 +123,12 @@ def validate_rubric(rubric: Any) -> list[str]:
             errors.append(f"target type {type_id} needs at least one critical condition")
             conditions = []
         ids: set[str] = set()
-        total_weight = 0
+        expected_dim_keys = {
+            "id", "name", "severity", "applicability", "criterion",
+            "pass_boundary", "fail_boundary", "edge_cases", "required_evidence",
+        }
         for item in dimensions:
-            if not isinstance(item, dict) or set(item) != {"id", "name", "weight", "applicability", "criterion", "required_evidence"}:
+            if not isinstance(item, dict) or set(item) != expected_dim_keys:
                 errors.append(f"target type {type_id} has an invalid dimension")
                 continue
             ident = item.get("id")
@@ -136,21 +136,22 @@ def validate_rubric(rubric: Any) -> list[str]:
                 errors.append(f"target type {type_id} has an invalid or duplicate dimension id: {ident}")
             else:
                 ids.add(ident)
-            for field in ("name", "criterion", "required_evidence"):
+            for field in ("name", "criterion", "pass_boundary", "fail_boundary", "required_evidence"):
                 if not isinstance(item.get(field), str) or not item[field].strip():
                     errors.append(f"dimension {ident} requires non-empty {field}")
-            weight = item.get("weight")
-            if isinstance(weight, bool) or not isinstance(weight, int) or not 1 <= weight <= 100:
-                errors.append(f"dimension {ident} weight must be an integer from 1 through 100")
-            else:
-                total_weight += weight
+            edge_cases = item.get("edge_cases")
+            if not isinstance(edge_cases, list) or not edge_cases or not all(
+                isinstance(ec, str) and ec.strip() for ec in edge_cases
+            ):
+                errors.append(f"dimension {ident} requires non-empty edge_cases string array")
+            if item.get("severity") not in ("BLOCKING", "ADVISORY"):
+                errors.append(f"dimension {ident} severity must be BLOCKING or ADVISORY")
             if item.get("applicability") not in ("required", "optional"):
                 errors.append(f"dimension {ident} applicability must be required or optional")
-        if dimensions and total_weight != 100:
-            errors.append(f"target type {type_id} dimension weights must sum to 100; got {total_weight}")
         condition_ids: set[str] = set()
+        expected_cond_keys = {"id", "description", "trigger_boundary", "clear_boundary", "applicability"}
         for item in conditions:
-            if not isinstance(item, dict) or set(item) != {"id", "description", "applicability"}:
+            if not isinstance(item, dict) or set(item) != expected_cond_keys:
                 errors.append(f"target type {type_id} has an invalid critical condition")
                 continue
             ident = item.get("id")
@@ -158,8 +159,9 @@ def validate_rubric(rubric: Any) -> list[str]:
                 errors.append(f"target type {type_id} has an invalid or duplicate critical condition id: {ident}")
             else:
                 condition_ids.add(ident)
-            if not isinstance(item.get("description"), str) or not item["description"].strip():
-                errors.append(f"critical condition {ident} needs a description")
+            for field in ("description", "trigger_boundary", "clear_boundary"):
+                if not isinstance(item.get(field), str) or not item[field].strip():
+                    errors.append(f"critical condition {ident} requires non-empty {field}")
             if item.get("applicability") not in ("required", "optional"):
                 errors.append(f"critical condition {ident} applicability must be required or optional")
     return errors
@@ -414,13 +416,62 @@ def _valid_refs(refs: Any, evidence_by_id: dict[str, dict[str, Any]], require_on
             errors.append(f"{label} cites evidence without included content: {ref}")
 
 
+_SLICE_ID_RE = re.compile(r"^(?:(?:REQ|PLAN|IMPL|VER|OP|SEC)-)?[0-9]{2,}$")
+_STAGE_REF_RE = re.compile(r"^(REQ|PLAN|IMPL|VER|OP|SEC)-([0-9]{2,})$")
+
+
+def _evaluate_alignment_slices(
+    slices: Any,
+    evidence_by_id: dict[str, dict[str, Any]],
+    errors: list[str],
+) -> tuple[bool, bool]:
+    if not isinstance(slices, list):
+        errors.append("report alignment_slices must be an array")
+        return False, False
+    seen_slices: set[str] = set()
+    slice_failed = False
+    slice_inconclusive = False
+    for item in slices:
+        if not isinstance(item, dict) or set(item) != {"slice_id", "stage_refs", "status", "evidence_refs", "rationale"}:
+            errors.append("invalid alignment_slices entry")
+            continue
+        slice_id = item.get("slice_id")
+        if not isinstance(slice_id, str) or not re.fullmatch(r"[0-9]{2,}", slice_id) or slice_id in seen_slices:
+            errors.append(f"invalid or duplicate alignment slice_id: {slice_id}")
+            continue
+        seen_slices.add(slice_id)
+        stage_refs = item.get("stage_refs")
+        if not isinstance(stage_refs, list) or len(stage_refs) < 2 or len(stage_refs) != len(set(stage_refs)):
+            errors.append(f"alignment slice {slice_id} stage_refs must contain at least 2 unique stage references")
+        else:
+            for ref in stage_refs:
+                match = _STAGE_REF_RE.fullmatch(ref) if isinstance(ref, str) else None
+                if not match:
+                    errors.append(f"alignment slice {slice_id} has invalid stage_ref: {ref}")
+                elif match.group(2) != slice_id:
+                    errors.append(f"alignment slice {slice_id} stage_ref {ref} does not match slice number {slice_id}")
+        rationale = item.get("rationale")
+        if not isinstance(rationale, str) or not rationale.strip():
+            errors.append(f"alignment slice {slice_id} needs a rationale")
+        status = item.get("status")
+        if status in ("PASS", "FAIL"):
+            _valid_refs(item.get("evidence_refs"), evidence_by_id, True, f"alignment slice {slice_id}", errors)
+            slice_failed |= status == "FAIL"
+        elif status == "INSUFFICIENT_EVIDENCE":
+            _valid_refs(item.get("evidence_refs"), evidence_by_id, False, f"alignment slice {slice_id}", errors)
+            slice_inconclusive = True
+        else:
+            errors.append(f"alignment slice {slice_id} has invalid status")
+    return slice_failed, slice_inconclusive
+
+
 def _evaluate_report_body(
     packet: dict[str, Any],
     report: dict[str, Any],
     errors: list[str],
     *,
     blocking_checks_failed: bool = False,
-) -> tuple[float | None, str]:
+) -> tuple[dict[str, int], str]:
     rubric = packet["rubric"]
     if report.get("packet_id") != packet["packet_id"]:
         errors.append("report packet_id does not match packet")
@@ -433,13 +484,17 @@ def _evaluate_report_body(
     dimensions = report.get("dimensions")
     expected_dims = {item["id"]: item for item in spec["dimensions"]}
     seen_dims: set[str] = set()
-    scored: list[tuple[int, int]] = []
+    passed_count = 0
+    failed_blocking_count = 0
+    failed_advisory_count = 0
     required_insufficient = False
     if not isinstance(dimensions, list):
         errors.append("report dimensions must be an array")
         dimensions = []
     for item in dimensions:
-        if not isinstance(item, dict) or set(item) != {"id", "status", "score", "evidence_refs", "rationale"}:
+        if not isinstance(item, dict) or not (
+            {"id", "status", "evidence_refs", "rationale"} <= set(item) <= {"id", "status", "evidence_refs", "rationale", "slice_id"}
+        ):
             errors.append("invalid report dimension entry")
             continue
         ident = item.get("id")
@@ -451,27 +506,31 @@ def _evaluate_report_body(
             errors.append(f"unknown or duplicate report dimension: {ident}")
             continue
         seen_dims.add(ident)
+        if "slice_id" in item:
+            sid = item["slice_id"]
+            if not isinstance(sid, str) or not _SLICE_ID_RE.fullmatch(sid):
+                errors.append(f"dimension {ident} has invalid slice_id: {sid}")
         status = item.get("status")
         rationale = item.get("rationale")
         if not isinstance(rationale, str) or not rationale.strip():
             errors.append(f"dimension {ident} needs a rationale")
-        if status == "SCORED":
-            score = item.get("score")
-            if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 4:
-                errors.append(f"dimension {ident} score must be an integer from 0 through 4")
+        if status == "PASS":
+            passed_count += 1
+            _valid_refs(item.get("evidence_refs"), evidence_by_id, True, f"dimension {ident}", errors)
+        elif status == "FAIL":
+            if rule["severity"] == "BLOCKING":
+                failed_blocking_count += 1
             else:
-                scored.append((score, rule["weight"]))
+                failed_advisory_count += 1
             _valid_refs(item.get("evidence_refs"), evidence_by_id, True, f"dimension {ident}", errors)
         elif status == "INSUFFICIENT_EVIDENCE":
-            if item.get("score") is not None:
-                errors.append(f"dimension {ident} with insufficient evidence must have a null score")
             _valid_refs(item.get("evidence_refs"), evidence_by_id, False, f"dimension {ident}", errors)
             required_insufficient |= rule["applicability"] == "required"
         elif status == "NOT_APPLICABLE":
             if rule["applicability"] != "optional":
                 errors.append(f"required dimension {ident} cannot be NOT_APPLICABLE")
-            if item.get("score") is not None or item.get("evidence_refs") != []:
-                errors.append(f"dimension {ident} marked NOT_APPLICABLE must have null score and no evidence refs")
+            if item.get("evidence_refs") != []:
+                errors.append(f"dimension {ident} marked NOT_APPLICABLE must have no evidence refs")
         else:
             errors.append(f"dimension {ident} has invalid status")
     missing_dims = set(expected_dims) - seen_dims
@@ -519,37 +578,48 @@ def _evaluate_report_body(
     if missing_conditions:
         errors.append(f"report is missing critical conditions: {sorted(missing_conditions)}")
 
-    weight_total = sum(weight for _, weight in scored)
-    weighted_score = round(sum(score * weight for score, weight in scored) / (4 * weight_total) * 100, 2) if weight_total else None
-    if triggered or blocking_checks_failed:
+    slice_failed = False
+    slice_inconclusive = False
+    if "alignment_slices" in report:
+        slice_failed, slice_inconclusive = _evaluate_alignment_slices(
+            report.get("alignment_slices"), evidence_by_id, errors
+        )
+
+    evaluated_count = passed_count + failed_blocking_count + failed_advisory_count
+    if triggered or blocking_checks_failed or failed_blocking_count > 0 or slice_failed:
         decision = "FAIL"
-    elif critical_insufficient or required_insufficient or weighted_score is None:
+    elif critical_insufficient or required_insufficient or slice_inconclusive or evaluated_count == 0:
         decision = "INCONCLUSIVE"
     else:
-        decision = "PASS" if weighted_score >= rubric["passing_threshold"] else "FAIL"
+        decision = "PASS"
+
+    counts = {
+        "passed_count": passed_count,
+        "failed_blocking_count": failed_blocking_count,
+        "failed_advisory_count": failed_advisory_count,
+    }
     summary = report.get("summary")
-    if not isinstance(summary, dict) or set(summary) != {"weighted_score", "decision"}:
-        errors.append("report summary must contain weighted_score and decision only")
+    expected_summary_keys = {"passed_count", "failed_blocking_count", "failed_advisory_count", "decision"}
+    if not isinstance(summary, dict) or set(summary) != expected_summary_keys:
+        errors.append("report summary must contain passed_count, failed_blocking_count, failed_advisory_count, and decision only")
     else:
-        claimed = summary.get("weighted_score")
-        if weighted_score is None:
-            if claimed is not None:
-                errors.append("summary weighted_score must be null when no dimension has a score")
-        elif isinstance(claimed, bool) or not isinstance(claimed, (int, float)) or abs(claimed - weighted_score) > 0.000001:
-            errors.append(f"summary weighted_score must equal locally calculated {weighted_score}")
+        for key, expected_val in counts.items():
+            claimed = summary.get(key)
+            if isinstance(claimed, bool) or not isinstance(claimed, int) or claimed != expected_val:
+                errors.append(f"summary {key} must equal locally calculated {expected_val}")
         if summary.get("decision") != decision:
             errors.append(f"summary decision must equal locally calculated {decision}")
-    return weighted_score, decision
+    return counts, decision
 
 
-def evaluate_report(packet: dict[str, Any], report: Any) -> tuple[list[str], float | None, str | None]:
+def evaluate_report(packet: dict[str, Any], report: Any) -> tuple[list[str], dict[str, int] | None, str | None]:
     errors: list[str] = []
-    if not isinstance(report, dict) or set(report) != {
-        "packet_id", "rubric_version", "target_type", "dimensions", "critical_conditions", "summary"
-    }:
+    required = {"packet_id", "rubric_version", "target_type", "dimensions", "critical_conditions", "summary"}
+    optional = {"alignment_slices"}
+    if not isinstance(report, dict) or not (required <= set(report) <= (required | optional)):
         return ["report must contain only the required report fields"], None, None
-    weighted_score, decision = _evaluate_report_body(packet, report, errors)
-    return errors, weighted_score, decision
+    counts, decision = _evaluate_report_body(packet, report, errors)
+    return errors, counts, decision
 
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -557,7 +627,7 @@ _V2_REQUIRED_KEYS = {
     "report_schema_version", "packet_id", "rubric_version", "target_type",
     "judge_metadata", "dimensions", "critical_conditions", "summary",
 }
-_V2_OPTIONAL_KEYS = {"run_telemetry"}
+_V2_OPTIONAL_KEYS = {"run_telemetry", "alignment_slices"}
 _JUDGE_META_REQUIRED = {"model_id", "model_version", "prompt_sha256", "rubric_sha256", "temperature"}
 _JUDGE_META_OPTIONAL = {"provider", "reasoning_effort", "run_index"}
 _TELEMETRY_KEYS = {
@@ -630,7 +700,7 @@ def _validate_run_telemetry(telemetry: Any, errors: list[str]) -> bool | None:
     return blocking_ok
 
 
-def evaluate_report_v2(packet: dict[str, Any], report: Any) -> tuple[list[str], float | None, str | None]:
+def evaluate_report_v2(packet: dict[str, Any], report: Any) -> tuple[list[str], dict[str, int] | None, str | None]:
     errors: list[str] = []
     if not isinstance(report, dict):
         return ["report must be a JSON object"], None, None
@@ -643,10 +713,10 @@ def evaluate_report_v2(packet: dict[str, Any], report: Any) -> tuple[list[str], 
     blocking_ok: bool | None = None
     if "run_telemetry" in report:
         blocking_ok = _validate_run_telemetry(report.get("run_telemetry"), errors)
-    weighted_score, decision = _evaluate_report_body(
+    counts, decision = _evaluate_report_body(
         packet, report, errors, blocking_checks_failed=(blocking_ok is False)
     )
     summary = report.get("summary")
     if blocking_ok is False and isinstance(summary, dict) and summary.get("decision") == "PASS":
         errors.append("blocking_deterministic_checks_passed=false cannot certify PASS")
-    return errors, weighted_score, decision
+    return errors, counts, decision

@@ -28,6 +28,9 @@ Flag code slop during diff inspection using the severity rubric above:
 ## Required Output
 
 - Inspect `git diff --name-only <base_sha> <target_revision>` against `write_scope` and verify cited command evidence.
+- Enforce verifier independence (`V5`): never self-certify a `T2`/`T3` critical gate authored in the same implementer session; set `independent_verifier: true` only when acting as an independent reviewer.
+- When numbered cross-stage artifacts (`REQ-01` <-> `PLAN-01` <-> `IMPL-01` <-> `VER-01` <-> `OP-01`) exist, inspect each numbered slice independently and record `alignment_slices` (`V1`); any misaligned or orphaned slice is a **P1 (Defect)** (`FAIL`).
+- For release-bound candidates, verify rollback and alert-routing preflight evidence (`V7`) before issuing `PASS`.
 - Return a single valid `ReviewVerdict` JSON (`CONTRACTS.md`) in a fenced `json:ReviewVerdict` block.
 - Never issue `FAIL` for P2-only style nitpicks.
 - Default to `cache_cohort: "verify"` (`>=4` turns) or `"ro"` (short pass), bind review to frozen `target_revision` and `shared_prefix_ref`, and omit `cache_metrics` unless observed.

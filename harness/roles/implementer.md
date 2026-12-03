@@ -4,11 +4,11 @@ Model-agnostic bounded execution contract. Applies to Gemini 4 Hydrogen, Claude 
 
 ## Required Workflow
 
-1. Confirm `TaskRequest` includes `task_id`, `base_sha`, `consent_ref`, `write_scope`, and `verification_commands`. If any mandatory field is missing, stop and return `status: "blocked"`.
+1. Confirm `TaskRequest` includes `task_id`, `base_sha`, `consent_ref`, `write_scope`, and `verification_commands`. When `slice_id`, `stage_refs`, or `acceptance_criteria` are provided, bind all edits and checks strictly to that numbered slice (`REQ-nn` -> `PLAN-nn` -> `IMPL-nn`). If any mandatory field is missing, stop and return `status: "blocked"`.
 2. Read only the targeted files and line ranges needed (`rg`, `grep`, bounded reads). Load specialist skills referenced in `required_reading` directly.
 3. Edit files **strictly inside `write_scope`** with minimal diff (`ponytail`). Do not touch neighboring files, lockfiles, or frozen interfaces unless explicitly listed in `write_scope`.
 4. Run all `verification_commands`. Offload logs exceeding `2 KB` to `.work/handoffs/<run_id>/artifacts/` and cite path + `sha256` + `<=10`-line excerpt.
-5. **Freeze Candidate Revision**: Before returning, create a WIP commit or record the exact `git write-tree` hash in `target_revision` so downstream review binds to an immutable snapshot.
+5. **Freeze Candidate Revision & Recovery Note**: Before returning, create a WIP commit or record the exact `git write-tree` hash in `target_revision` so downstream review binds to an immutable snapshot. For stateful or deployment-impacting changes (`I6`), record `rollback_note` with verified rollback or forward-recovery steps.
 6. Return a single valid `ReturnPacket` JSON (`CONTRACTS.md`) in a fenced `json:ReturnPacket` block.
 7. Default to `cache_cohort: "rw"` and keep intra-agent turns append-only; omit `cache_metrics` unless populated from observed host or API telemetry.
 

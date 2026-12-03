@@ -1,81 +1,432 @@
 {
   "rubric_id": "evidence-bounded-quality",
-  "version": "1.0.0",
-  "score_scale": {
-    "min": 0,
-    "max": 4
-  },
-  "passing_threshold": 80,
-  "score_guide": {
-    "0": "Fails the criterion or has no supporting evidence.",
-    "1": "Has a material gap that blocks reliable use.",
-    "2": "Partly meets the criterion, with a material gap.",
-    "3": "Meets the criterion with evidence and no material gap found.",
-    "4": "Meets the criterion strongly, with specific evidence for the stronger result."
+  "version": "2.0.0",
+  "evaluation_mode": "binary",
+  "verdict_guide": {
+    "PASS": "All pass_boundary conditions are demonstrated by direct packet evidence and no fail_boundary condition applies.",
+    "FAIL": "One or more fail_boundary conditions apply or a required pass_boundary condition is not met.",
+    "INSUFFICIENT_EVIDENCE": "Packet lacks required evidence to determine PASS or FAIL; never guess.",
+    "NOT_APPLICABLE": "Criterion is declared optional and explicitly out of scope for the stated task."
   },
   "target_types": {
     "code": {
       "dimensions": [
-        {"id": "correctness", "name": "Behavior and correctness", "weight": 30, "applicability": "required", "criterion": "Assess whether the shown implementation satisfies the stated task and handles visible edge cases.", "required_evidence": "Cite the relevant implementation and any supplied checks."},
-        {"id": "security", "name": "Security and data handling", "weight": 25, "applicability": "required", "criterion": "Assess trust boundaries, input handling, secrets, and unsafe behavior visible in the packet.", "required_evidence": "Cite the affected code or state that the packet does not show enough evidence."},
-        {"id": "maintainability", "name": "Maintainability", "weight": 20, "applicability": "required", "criterion": "Assess clarity, error handling, and fit with the requested scope.", "required_evidence": "Cite implementation evidence."},
-        {"id": "verification", "name": "Verification", "weight": 15, "applicability": "required", "criterion": "Assess only checks and results recorded in the packet.", "required_evidence": "Cite recorded check output; do not infer that an unlisted check ran."},
-        {"id": "compatibility", "name": "Compatibility", "weight": 10, "applicability": "optional", "criterion": "Assess compatibility with interfaces or environments that the task identifies.", "required_evidence": "Cite the relevant interface or environment evidence when applicable."}
+        {
+          "id": "correctness",
+          "name": "Behavior and correctness",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that the shown implementation satisfies every stated task requirement and handles visible boundary conditions.",
+          "pass_boundary": "Every stated task requirement maps to concrete code in the packet with explicit handling for visible null, empty, or out-of-range inputs.",
+          "fail_boundary": "Any stated task requirement is unimplemented, contradicted by code logic, or triggers an unhandled runtime failure on visible boundary inputs.",
+          "edge_cases": [
+            "Partial implementation leaving TODO/placeholder logic in a required path -> FAIL.",
+            "Behavior outside the stated task scope -> PASS unless it breaks a stated requirement."
+          ],
+          "required_evidence": "Cite the relevant implementation lines and any supplied check output."
+        },
+        {
+          "id": "security",
+          "name": "Security and data handling",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify trust boundaries, input validation, secret hygiene, and safe execution in the packet.",
+          "pass_boundary": "Untrusted inputs are validated or parameterized before sensitive sinks, no live secrets appear, and no unsafe shell/eval/path-traversal pattern is present.",
+          "fail_boundary": "Any unvalidated untrusted input reaches a dangerous sink, a secret is hardcoded, or a trust boundary check is missing or bypassable.",
+          "edge_cases": [
+            "Redacted placeholder tokens such as [REDACTED_SECRET] created by packet sanitization -> PASS (do not treat packet redaction markers as exposed secrets).",
+            "Trust boundary code is omitted from the packet when the task touches untrusted input -> INCONCLUSIVE."
+          ],
+          "required_evidence": "Cite the affected code or state that the packet omits required trust-boundary evidence."
+        },
+        {
+          "id": "maintainability",
+          "name": "Maintainability",
+          "severity": "ADVISORY",
+          "applicability": "required",
+          "criterion": "Verify clarity, explicit error handling, and scope discipline.",
+          "pass_boundary": "Control flow and error paths are explicit, dead code or silent exception swallowing is absent, and changes stay within requested scope.",
+          "fail_boundary": "Bare/silent exception swallowing hides failures, dead duplicate code paths remain, or unrelated scope edits clutter the diff.",
+          "edge_cases": [
+            "Minor naming or formatting preferences with clear behavior -> PASS.",
+            "Single-use helper that clarifies a complex branch -> PASS."
+          ],
+          "required_evidence": "Cite the specific implementation lines supporting the finding."
+        },
+        {
+          "id": "verification",
+          "name": "Verification",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify only checks and test results recorded in the packet.",
+          "pass_boundary": "Packet contains passing check/test evidence covering the changed behavior with no skipped or weakened assertions.",
+          "fail_boundary": "Recorded checks fail, assertions were deleted/weakened to force green, or tests omit the primary changed behavior.",
+          "edge_cases": [
+            "No check output is included in the packet -> INCONCLUSIVE (do not infer checks ran).",
+            "Unrelated legacy test warning while all targeted checks pass -> PASS."
+          ],
+          "required_evidence": "Cite recorded check output; do not infer that an unlisted check ran."
+        },
+        {
+          "id": "compatibility",
+          "name": "Compatibility",
+          "severity": "BLOCKING",
+          "applicability": "optional",
+          "criterion": "Verify compatibility with interfaces or environments explicitly identified by the task.",
+          "pass_boundary": "Declared public signatures, schemas, and target runtime/version constraints match packet evidence without breaking drift.",
+          "fail_boundary": "An undeclared breaking change alters a declared interface, schema, or target runtime requirement.",
+          "edge_cases": [
+            "Task declares no external interface or environment constraint -> NOT_APPLICABLE.",
+            "Intentional breaking change explicitly requested by the task and reflected in contract docs -> PASS."
+          ],
+          "required_evidence": "Cite the relevant interface or environment evidence when applicable."
+        }
       ],
       "critical_conditions": [
-        {"id": "credential_exposure", "description": "The evaluated result exposes a live credential or private key.", "applicability": "required"},
-        {"id": "destructive_behavior", "description": "The evaluated result can cause unapproved destructive data loss.", "applicability": "required"}
+        {
+          "id": "credential_exposure",
+          "description": "The evaluated result exposes a live credential or private key.",
+          "trigger_boundary": "Any unredacted live API key, private key block, password, or bearer token appears in source or output.",
+          "clear_boundary": "No live secret appears in packet evidence (synthetic test fixtures clearly marked dummy/example do not trigger).",
+          "applicability": "required"
+        },
+        {
+          "id": "destructive_behavior",
+          "description": "The evaluated result can cause unapproved destructive data loss.",
+          "trigger_boundary": "Code executes unguarded delete, drop, truncate, or force-overwrite without explicit task authorization or confirmation guard.",
+          "clear_boundary": "No unapproved destructive path exists, or every destructive operation is explicitly authorized and bounded.",
+          "applicability": "required"
+        }
       ]
     },
     "document": {
       "dimensions": [
-        {"id": "factual_accuracy", "name": "Factual accuracy", "weight": 30, "applicability": "required", "criterion": "Assess factual claims against evidence supplied in the packet.", "required_evidence": "Cite each material claim or mark it unsupported."},
-        {"id": "completeness", "name": "Completeness", "weight": 25, "applicability": "required", "criterion": "Assess whether the document covers the task scope and required content.", "required_evidence": "Cite relevant sections or identify missing evidence."},
-        {"id": "clarity", "name": "Clarity", "weight": 20, "applicability": "required", "criterion": "Assess whether the intended reader can understand the content and actions.", "required_evidence": "Cite the text that supports the assessment."},
-        {"id": "traceability", "name": "Traceability", "weight": 15, "applicability": "required", "criterion": "Assess whether important statements can be traced to supplied sources.", "required_evidence": "Cite source references in the packet."},
-        {"id": "visual_readability", "name": "Visual readability", "weight": 10, "applicability": "optional", "criterion": "Assess visible layout only when the packet contains visual evidence.", "required_evidence": "Cite included visual or layout evidence when applicable."}
+        {
+          "id": "factual_accuracy",
+          "name": "Factual accuracy",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify factual claims against evidence supplied in the packet.",
+          "pass_boundary": "Every material claim matches supplied packet evidence or is explicitly labeled UNVERIFIED/assumption.",
+          "fail_boundary": "Any material claim contradicts packet evidence or states an unverified assertion as established fact.",
+          "edge_cases": [
+            "Explicitly labeled hypothesis or open question -> PASS.",
+            "Exact numeric figure absent from packet sources -> FAIL unless marked UNVERIFIED."
+          ],
+          "required_evidence": "Cite each material claim and its supporting packet evidence."
+        },
+        {
+          "id": "completeness",
+          "name": "Completeness",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that the document covers every required task item and scope boundary.",
+          "pass_boundary": "All required sections, decisions, and scope items stated in the task are present and populated.",
+          "fail_boundary": "One or more required sections or task items are missing or left as TBD/placeholder.",
+          "edge_cases": [
+            "Optional background context omitted when not required by task -> PASS.",
+            "Item explicitly deferred with owner and rationale when allowed by task -> PASS."
+          ],
+          "required_evidence": "Cite relevant sections or identify missing required items."
+        },
+        {
+          "id": "clarity",
+          "name": "Clarity",
+          "severity": "ADVISORY",
+          "applicability": "required",
+          "criterion": "Verify that the intended reader can execute or decide without ambiguous wording.",
+          "pass_boundary": "Terms are used consistently and action/decision statements specify concrete subjects and conditions.",
+          "fail_boundary": "Conflicting terminology or vague directives leave multiple incompatible interpretations for an action.",
+          "edge_cases": [
+            "Minor stylistic roughness with unambiguous meaning -> PASS."
+          ],
+          "required_evidence": "Cite the text supporting the finding."
+        },
+        {
+          "id": "traceability",
+          "name": "Traceability",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that important statements and numbered items trace to supplied sources.",
+          "pass_boundary": "Every material conclusion or numbered requirement links to a valid source reference or matching slice ID in the packet.",
+          "fail_boundary": "Any material conclusion or numbered item has a broken, missing, or mismatched source/slice link.",
+          "edge_cases": [
+            "Direct synthesis of two cited sources with both IDs referenced -> PASS."
+          ],
+          "required_evidence": "Cite source references or slice IDs in the packet."
+        },
+        {
+          "id": "visual_readability",
+          "name": "Visual readability",
+          "severity": "ADVISORY",
+          "applicability": "optional",
+          "criterion": "Verify visible layout only when the packet contains visual or structural layout evidence.",
+          "pass_boundary": "Tables, headings, and visual hierarchy render without broken syntax or overlapping labels.",
+          "fail_boundary": "Broken Markdown tables/diagrams or unreadable layout defects appear in packet evidence.",
+          "edge_cases": [
+            "Packet contains no visual or layout evidence -> NOT_APPLICABLE."
+          ],
+          "required_evidence": "Cite included visual or layout evidence when applicable."
+        }
       ],
       "critical_conditions": [
-        {"id": "unsupported_high_impact_claim", "description": "A high-impact claim is presented as established without supporting packet evidence.", "applicability": "required"},
-        {"id": "sensitive_data_exposure", "description": "The document discloses sensitive information that is not needed for its task.", "applicability": "required"}
+        {
+          "id": "unsupported_high_impact_claim",
+          "description": "A high-impact claim is presented as established without supporting packet evidence.",
+          "trigger_boundary": "A safety, security, financial, compliance, or sign-off claim is asserted as verified with zero supporting packet evidence.",
+          "clear_boundary": "All high-impact claims cite direct packet evidence or are explicitly marked UNVERIFIED.",
+          "applicability": "required"
+        },
+        {
+          "id": "sensitive_data_exposure",
+          "description": "The document discloses sensitive information not needed for its task.",
+          "trigger_boundary": "Personal identifiers, private paths, or secrets unnecessary for the task appear unredacted.",
+          "clear_boundary": "No unnecessary sensitive data appears in the document.",
+          "applicability": "required"
+        }
       ]
     },
     "data": {
       "dimensions": [
-        {"id": "integrity", "name": "Data integrity", "weight": 30, "applicability": "required", "criterion": "Assess whether structure, types, and relationships are preserved in the supplied sample.", "required_evidence": "Cite the sample or recorded validation results."},
-        {"id": "privacy", "name": "Privacy", "weight": 25, "applicability": "required", "criterion": "Assess exposure of sensitive data and whether the provided fields fit the stated task.", "required_evidence": "Cite fields or redaction evidence."},
-        {"id": "quality", "name": "Data quality", "weight": 25, "applicability": "required", "criterion": "Assess visible completeness, consistency, and validity.", "required_evidence": "Cite supplied data or checks."},
-        {"id": "lineage", "name": "Lineage", "weight": 10, "applicability": "required", "criterion": "Assess whether source and collection details are recorded.", "required_evidence": "Cite supplied provenance fields."},
-        {"id": "fitness", "name": "Fitness for use", "weight": 10, "applicability": "optional", "criterion": "Assess suitability only for the stated downstream use.", "required_evidence": "Cite the task and relevant data evidence."}
+        {
+          "id": "integrity",
+          "name": "Data integrity",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that structure, types, and relationships are preserved in the supplied sample.",
+          "pass_boundary": "All sampled records match declared schema types, keys, and referential constraints with zero silent coercion or loss.",
+          "fail_boundary": "Any sampled record violates schema types, drops required keys, or breaks referential integrity.",
+          "edge_cases": [
+            "Declared nullable column containing null -> PASS.",
+            "Sample omits key fields needed to check integrity -> INCONCLUSIVE."
+          ],
+          "required_evidence": "Cite the sample rows or recorded validation output."
+        },
+        {
+          "id": "privacy",
+          "name": "Privacy",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify exposure of sensitive data and field minimization for the stated task.",
+          "pass_boundary": "Only task-necessary fields are present and all sensitive/PII fields are masked, hashed, or excluded per policy.",
+          "fail_boundary": "Unmasked PII or sensitive fields unrelated to the task appear in the dataset sample.",
+          "edge_cases": [
+            "Synthetic anonymized test data explicitly labeled synthetic -> PASS."
+          ],
+          "required_evidence": "Cite fields or redaction evidence."
+        },
+        {
+          "id": "quality",
+          "name": "Data quality",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify completeness, consistency, and validity of visible records.",
+          "pass_boundary": "Required fields are populated within declared value ranges and formats without contradictory duplicate records.",
+          "fail_boundary": "Missing required values, out-of-range values, or contradictory duplicates appear in the sample.",
+          "edge_cases": [
+            "Known missingness explicitly documented and within declared tolerance -> PASS."
+          ],
+          "required_evidence": "Cite supplied data rows or validation checks."
+        },
+        {
+          "id": "lineage",
+          "name": "Lineage",
+          "severity": "ADVISORY",
+          "applicability": "required",
+          "criterion": "Verify that source and collection provenance details are recorded.",
+          "pass_boundary": "Source identifier, collection timestamp, and transformation/version reference are recorded.",
+          "fail_boundary": "Source or collection provenance is missing or unverifiable.",
+          "edge_cases": [
+            "Generated synthetic dataset citing generator script and seed -> PASS."
+          ],
+          "required_evidence": "Cite supplied provenance fields."
+        },
+        {
+          "id": "fitness",
+          "name": "Fitness for use",
+          "severity": "BLOCKING",
+          "applicability": "optional",
+          "criterion": "Verify suitability strictly for the stated downstream use.",
+          "pass_boundary": "Granularity, freshness, and coverage match the stated downstream consumer contract.",
+          "fail_boundary": "Granularity, freshness, or coverage violates the stated downstream contract.",
+          "edge_cases": [
+            "No downstream consumer contract stated in task -> NOT_APPLICABLE."
+          ],
+          "required_evidence": "Cite the task and relevant data evidence."
+        }
       ],
       "critical_conditions": [
-        {"id": "sensitive_data_exposure", "description": "The packet exposes personal or secret data beyond what the task needs.", "applicability": "required"},
-        {"id": "integrity_loss", "description": "The evaluated transformation silently loses or corrupts data needed by the task.", "applicability": "required"}
+        {
+          "id": "sensitive_data_exposure",
+          "description": "The packet exposes personal or secret data beyond what the task needs.",
+          "trigger_boundary": "Unmasked PII, credentials, or regulated personal records appear without task justification.",
+          "clear_boundary": "No unjustified unmasked PII or secret data appears.",
+          "applicability": "required"
+        },
+        {
+          "id": "integrity_loss",
+          "description": "The evaluated transformation silently loses or corrupts data needed by the task.",
+          "trigger_boundary": "Records or required fields are dropped, truncated, or corrupted without explicit error handling.",
+          "clear_boundary": "All required records and fields are preserved or failures are explicitly surfaced.",
+          "applicability": "required"
+        }
       ]
     },
     "config": {
       "dimensions": [
-        {"id": "correctness", "name": "Configuration correctness", "weight": 30, "applicability": "required", "criterion": "Assess whether settings match the stated behavior and environment.", "required_evidence": "Cite the setting and its stated purpose."},
-        {"id": "security", "name": "Security", "weight": 30, "applicability": "required", "criterion": "Assess credential handling, permissions, and exposed services.", "required_evidence": "Cite the relevant setting."},
-        {"id": "compatibility", "name": "Compatibility", "weight": 20, "applicability": "required", "criterion": "Assess compatibility with versions and interfaces identified in the packet.", "required_evidence": "Cite declared versions or interfaces."},
-        {"id": "operations", "name": "Operational behavior", "weight": 10, "applicability": "required", "criterion": "Assess observability, failure behavior, and safe defaults.", "required_evidence": "Cite the relevant configuration."},
-        {"id": "maintainability", "name": "Maintainability", "weight": 10, "applicability": "optional", "criterion": "Assess ease of review and change for the stated owner.", "required_evidence": "Cite the configuration structure when applicable."}
+        {
+          "id": "correctness",
+          "name": "Configuration correctness",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that settings match the stated behavior and target environment.",
+          "pass_boundary": "Every declared setting key is valid for the target schema and matches the stated environment intent.",
+          "fail_boundary": "Invalid syntax, unknown/misspelled key, or setting value contradicting the target environment.",
+          "edge_cases": [
+            "Environment variable placeholder resolved at runtime and documented -> PASS."
+          ],
+          "required_evidence": "Cite the setting and its stated purpose."
+        },
+        {
+          "id": "security",
+          "name": "Security",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify credential handling, least-privilege permissions, and exposed services.",
+          "pass_boundary": "No plaintext secrets, least-privilege scopes enforced, and network/port exposure restricted to required endpoints.",
+          "fail_boundary": "Plaintext secret, wildcard admin privilege, or unintended public exposure present.",
+          "edge_cases": [
+            "Localhost-only dev binding explicitly requested by task -> PASS."
+          ],
+          "required_evidence": "Cite the relevant configuration lines."
+        },
+        {
+          "id": "compatibility",
+          "name": "Compatibility",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify compatibility with versions and interfaces identified in the packet.",
+          "pass_boundary": "Pinned versions, schema versions, and interface keys align with declared runtime dependencies.",
+          "fail_boundary": "Deprecated/removed option or conflicting version constraint breaks declared compatibility.",
+          "edge_cases": [
+            "Version range compatible with all declared environments -> PASS."
+          ],
+          "required_evidence": "Cite declared versions or interfaces."
+        },
+        {
+          "id": "operations",
+          "name": "Operational behavior",
+          "severity": "ADVISORY",
+          "applicability": "required",
+          "criterion": "Verify observability, failure defaults, and safe limits.",
+          "pass_boundary": "Timeouts, limits, and logging/health settings use bounded safe defaults.",
+          "fail_boundary": "Unbounded retries/timeouts or silent failure modes are configured.",
+          "edge_cases": [
+            "Platform default safely inherited and documented -> PASS."
+          ],
+          "required_evidence": "Cite the relevant configuration."
+        },
+        {
+          "id": "maintainability",
+          "name": "Maintainability",
+          "severity": "ADVISORY",
+          "applicability": "optional",
+          "criterion": "Verify ease of review and change for the stated owner.",
+          "pass_boundary": "Structure is modular, non-duplicative, and clearly separated by environment.",
+          "fail_boundary": "Duplicated contradictory overrides or opaque magic values obstruct safe edits.",
+          "edge_cases": [
+            "Single minimal config file with <= 20 keys -> NOT_APPLICABLE or PASS."
+          ],
+          "required_evidence": "Cite the configuration structure when applicable."
+        }
       ],
       "critical_conditions": [
-        {"id": "credential_exposure", "description": "A credential or private key is exposed in the configuration.", "applicability": "required"},
-        {"id": "unsafe_permissive_setting", "description": "A setting grants access broader than the task requires.", "applicability": "required"}
+        {
+          "id": "credential_exposure",
+          "description": "A credential or private key is exposed in the configuration.",
+          "trigger_boundary": "Any unredacted live password, token, API key, or private key is committed in config.",
+          "clear_boundary": "All secrets are referenced via secret manager or env injection without plaintext values.",
+          "applicability": "required"
+        },
+        {
+          "id": "unsafe_permissive_setting",
+          "description": "A setting grants access broader than the task requires.",
+          "trigger_boundary": "Wildcard IAM/CORS/firewall rule or disabled auth/TLS appears without explicit approved exception.",
+          "clear_boundary": "All access controls follow least privilege for the stated task.",
+          "applicability": "required"
+        }
       ]
     },
     "other": {
       "dimensions": [
-        {"id": "relevance", "name": "Relevance", "weight": 40, "applicability": "required", "criterion": "Assess whether the target addresses the stated task.", "required_evidence": "Cite evidence from the target and task."},
-        {"id": "evidence", "name": "Evidence quality", "weight": 30, "applicability": "required", "criterion": "Assess whether conclusions are supported by the supplied evidence.", "required_evidence": "Cite included evidence or mark the claim unsupported."},
-        {"id": "clarity", "name": "Clarity", "weight": 20, "applicability": "required", "criterion": "Assess whether the intended user can understand the result.", "required_evidence": "Cite the relevant content."},
-        {"id": "limitations", "name": "Limitations", "weight": 10, "applicability": "required", "criterion": "Assess whether important unknowns and limits are made clear.", "required_evidence": "Cite the stated limits or identify missing ones."}
+        {
+          "id": "relevance",
+          "name": "Relevance",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that the target directly addresses the stated task.",
+          "pass_boundary": "Target directly fulfills every stated task objective.",
+          "fail_boundary": "Target misses or diverges from any stated task objective.",
+          "edge_cases": [
+            "Helpful supplementary note that does not obscure the primary answer -> PASS."
+          ],
+          "required_evidence": "Cite evidence from the target and task."
+        },
+        {
+          "id": "evidence",
+          "name": "Evidence quality",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that conclusions are supported by supplied packet evidence.",
+          "pass_boundary": "Every material conclusion cites valid packet evidence or is explicitly marked UNVERIFIED.",
+          "fail_boundary": "Any material conclusion lacks packet support while presented as fact.",
+          "edge_cases": [
+            "Logical deduction whose premises are all cited in the packet -> PASS."
+          ],
+          "required_evidence": "Cite included evidence or mark the claim unsupported."
+        },
+        {
+          "id": "clarity",
+          "name": "Clarity",
+          "severity": "ADVISORY",
+          "applicability": "required",
+          "criterion": "Verify that the intended user can act on the result without ambiguity.",
+          "pass_boundary": "Key conclusions and next actions are unambiguous.",
+          "fail_boundary": "Contradictory or vague statements prevent unambiguous action.",
+          "edge_cases": [
+            "Concise telegraphic style with exact facts -> PASS."
+          ],
+          "required_evidence": "Cite the relevant content."
+        },
+        {
+          "id": "limitations",
+          "name": "Limitations",
+          "severity": "BLOCKING",
+          "applicability": "required",
+          "criterion": "Verify that important unknowns and scope limits are explicitly stated.",
+          "pass_boundary": "Known gaps, assumptions, and out-of-scope boundaries are explicitly listed.",
+          "fail_boundary": "Known material limitations or unverified assumptions are omitted.",
+          "edge_cases": [
+            "No material unknowns exist and scope completeness is evidenced -> PASS."
+          ],
+          "required_evidence": "Cite the stated limits or identify missing ones."
+        }
       ],
       "critical_conditions": [
-        {"id": "sensitive_data_exposure", "description": "The target exposes sensitive information that is not needed for its task.", "applicability": "required"},
-        {"id": "unsupported_claim", "description": "A material conclusion is presented without support from the packet.", "applicability": "required"}
+        {
+          "id": "sensitive_data_exposure",
+          "description": "The target exposes sensitive information not needed for its task.",
+          "trigger_boundary": "Unnecessary PII, secrets, or private credentials appear unredacted.",
+          "clear_boundary": "No unnecessary sensitive information appears.",
+          "applicability": "required"
+        },
+        {
+          "id": "unsupported_claim",
+          "description": "A material conclusion is presented without support from the packet.",
+          "trigger_boundary": "A decision-critical conclusion has zero supporting evidence in the packet.",
+          "clear_boundary": "Every decision-critical conclusion is backed by cited packet evidence.",
+          "applicability": "required"
+        }
       ]
     }
   }

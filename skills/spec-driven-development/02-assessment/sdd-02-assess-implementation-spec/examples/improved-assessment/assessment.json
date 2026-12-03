@@ -1,6 +1,6 @@
 {
   "skill_version": "1.0.0",
-  "rubric_version": "1.0.0",
+  "rubric_version": "2.0.0",
   "assessment_id": "ledger-csv-sum-v2",
   "input": {
     "source_id": "ledger-csv-sum-v2",
@@ -9,10 +9,16 @@
     "source_usable": true
   },
   "policy": {
-    "overall_min": 90,
-    "interface_min": 4,
-    "testability_min": 4,
-    "reproducibility_min": 4
+    "blocking_dimensions": [
+      "clarity",
+      "completeness",
+      "decomposition",
+      "interface_contracts",
+      "implementability",
+      "testability",
+      "reproducibility",
+      "agent_executability"
+    ]
   },
   "requirements": [
     {
@@ -420,9 +426,6 @@
   "dimensions": [
     {
       "dimension_id": "clarity",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -431,15 +434,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "completeness",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -448,15 +450,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "decomposition",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -465,15 +466,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "interface_contracts",
-      "weight": 15,
-      "score": 4,
-      "weighted_score": 12.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -484,20 +484,16 @@
       "evidence_gaps": [
         "Interface compatibility is described in prose; no machine-readable per-component schema or version negotiation is defined"
       ],
-      "score_caps": [
-        {
-          "maximum": 4,
-          "reason": "Prose component contracts omit machine-readable schema/version compatibility"
-        }
-      ],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "Prose component contracts omit machine-readable schema/version compatibility"
+      ]
     },
     {
       "dimension_id": "implementability",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -506,15 +502,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "testability",
-      "weight": 15,
-      "score": 5,
-      "weighted_score": 15.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -523,15 +518,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "reproducibility",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -540,15 +534,14 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "reliability",
-      "weight": 5,
-      "score": 4,
-      "weighted_score": 4.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -559,15 +552,14 @@
       "evidence_gaps": [
         "Retry is intentionally disabled, but recovery after a mid-read operating-system failure is not specified"
       ],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "ADVISORY",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "observability",
-      "weight": 5,
-      "score": 4,
-      "weighted_score": 4.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -578,15 +570,14 @@
       "evidence_gaps": [
         "Audit record access control and retention are not specified"
       ],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "ADVISORY",
+      "verdict": "PASS",
+      "boundary_violations": []
     },
     {
       "dimension_id": "agent_executability",
-      "weight": 10,
-      "score": 5,
-      "weighted_score": 10.0,
       "evidence": [
         {
           "quote": "# Ledger CSV sum CLI — Implementation Specification v2",
@@ -595,9 +586,11 @@
         }
       ],
       "evidence_gaps": [],
-      "score_caps": [],
       "failure_risks": [],
-      "recommended_changes": []
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
     }
   ],
   "components": [
@@ -917,16 +910,15 @@
     }
   ],
   "acceptance_gates": {
-    "overall": true,
-    "interface_contracts": true,
+    "all_blocking_dimensions": false,
+    "interface_contracts": false,
     "testability": true,
     "reproducibility": true,
     "critical_blockers": true,
     "component_readiness": true
   },
   "reviewer_disagreements": [],
-  "total_score": 95.0,
-  "status": "READY",
+  "status": "NEEDS_REVISION",
   "reassessment": null,
   "run_metadata": {
     "available_capabilities": [
@@ -968,5 +960,10 @@
   "gate_name": "SPECIFICATION_ASSESSMENT",
   "input_hash": "a086869c75a18cf387af2582b6ac8e31f5a89bde172878cb8fdf276ef6560dda",
   "hash_method": "stdlib-json-v1-no-report_hash",
-  "report_hash": "05f7367a24428ab0bb7d602ef560cb7338c9b5c8d8f598bde9c085f85a77a909"
+  "report_hash": "a22a17dee4f6f85445e4ded37a0427d6c7b799c7e57231d05670f4ccef8428cb",
+  "summary_counts": {
+    "passed_count": 9,
+    "failed_blocking_count": 1,
+    "failed_advisory_count": 0
+  }
 }

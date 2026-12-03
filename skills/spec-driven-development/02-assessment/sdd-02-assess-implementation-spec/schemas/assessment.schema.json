@@ -8,7 +8,7 @@
     },
     "rubric_version": {
       "enum": [
-        "1.0.0"
+        "2.0.0"
       ]
     },
     "assessment_id": {
@@ -52,32 +52,28 @@
     "policy": {
       "type": "object",
       "properties": {
-        "overall_min": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
-        },
-        "interface_min": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 5
-        },
-        "testability_min": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 5
-        },
-        "reproducibility_min": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 5
+        "blocking_dimensions": {
+          "type": "array",
+          "minItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "clarity",
+              "completeness",
+              "decomposition",
+              "interface_contracts",
+              "implementability",
+              "testability",
+              "reproducibility",
+              "reliability",
+              "observability",
+              "agent_executability"
+            ]
+          }
         }
       },
       "required": [
-        "overall_min",
-        "interface_min",
-        "testability_min",
-        "reproducibility_min"
+        "blocking_dimensions"
       ],
       "additionalProperties": false
     },
@@ -201,19 +197,6 @@
               "agent_executability"
             ]
           },
-          "weight": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "score": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 5
-          },
-          "weighted_score": {
-            "type": "number"
-          },
           "evidence": {
             "type": "array",
             "items": {
@@ -251,28 +234,6 @@
               "minLength": 1
             }
           },
-          "score_caps": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "maximum": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 5
-                },
-                "reason": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": [
-                "maximum",
-                "reason"
-              ],
-              "additionalProperties": false
-            }
-          },
           "failure_risks": {
             "type": "array",
             "items": {
@@ -286,16 +247,34 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          "severity": {
+            "enum": [
+              "BLOCKING",
+              "ADVISORY"
+            ]
+          },
+          "verdict": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ]
+          },
+          "boundary_violations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "required": [
           "dimension_id",
-          "weight",
-          "score",
-          "weighted_score",
+          "severity",
+          "verdict",
+          "boundary_violations",
           "evidence",
           "evidence_gaps",
-          "score_caps",
           "failure_risks",
           "recommended_changes"
         ],
@@ -1614,9 +1593,6 @@
     "acceptance_gates": {
       "type": "object",
       "properties": {
-        "overall": {
-          "type": "boolean"
-        },
         "interface_contracts": {
           "type": "boolean"
         },
@@ -1631,10 +1607,13 @@
         },
         "component_readiness": {
           "type": "boolean"
+        },
+        "all_blocking_dimensions": {
+          "type": "boolean"
         }
       },
       "required": [
-        "overall",
+        "all_blocking_dimensions",
         "interface_contracts",
         "testability",
         "reproducibility",
@@ -1733,11 +1712,6 @@
         "additionalProperties": false
       }
     },
-    "total_score": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 100
-    },
     "status": {
       "enum": [
         "READY",
@@ -1758,38 +1732,35 @@
               "minLength": 1
             },
             "rubric_version": {
-              "type": "string",
-              "minLength": 1
+              "enum": [
+                "2.0.0"
+              ]
             },
             "policy": {
               "type": "object",
               "properties": {
-                "overall_min": {
-                  "type": "number",
-                  "minimum": 0,
-                  "maximum": 100
-                },
-                "interface_min": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 5
-                },
-                "testability_min": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 5
-                },
-                "reproducibility_min": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 5
+                "blocking_dimensions": {
+                  "type": "array",
+                  "minItems": 3,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "clarity",
+                      "completeness",
+                      "decomposition",
+                      "interface_contracts",
+                      "implementability",
+                      "testability",
+                      "reproducibility",
+                      "reliability",
+                      "observability",
+                      "agent_executability"
+                    ]
+                  }
                 }
               },
               "required": [
-                "overall_min",
-                "interface_min",
-                "testability_min",
-                "reproducibility_min"
+                "blocking_dimensions"
               ],
               "additionalProperties": false
             },
@@ -2273,6 +2244,32 @@
         ],
         "additionalProperties": false
       }
+    },
+    "summary_counts": {
+      "type": "object",
+      "properties": {
+        "passed_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "failed_blocking_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "failed_advisory_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
+      },
+      "required": [
+        "passed_count",
+        "failed_blocking_count",
+        "failed_advisory_count"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -2290,7 +2287,7 @@
     "recommendations",
     "acceptance_gates",
     "reviewer_disagreements",
-    "total_score",
+    "summary_counts",
     "status",
     "reassessment",
     "run_metadata",

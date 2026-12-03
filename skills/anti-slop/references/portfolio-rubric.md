@@ -1,18 +1,16 @@
-# Portfolio AI-slop rubric
+# Portfolio AI-slop binary rubric
 
-Score only observable slop patterns in the supplied portfolio text and captions. Do not score completeness, technical quality, factual accuracy, ownership sufficiency, project fit, or absence or quality of verification. Flag factual or format defects separately without changing them. Apply the shared scoring anchors in the parent skill. Weights total 100.
+Evaluate only observable slop patterns in the supplied portfolio text and captions by numbered case/section (`SEC-01`, `SEC-02`, ...). Do not evaluate completeness, technical quality, factual accuracy, ownership sufficiency, project fit, or absence or quality of verification. Flag factual or format defects separately without changing them. All patterns below are `BLOCKING` binary gates (`PASS` / `FAIL`).
 
-| Slop pattern | Weight | Full-weight target |
-|---|---:|---|
-| Generic problem framing | 20 | Existing problem statements avoid boilerplate such as “needed a scalable solution” when it adds no detail to the stated problem. |
-| Ownership boilerplate | 20 | Existing text avoids vague filler such as “played a key role” and “was deeply involved.” Do not judge whether ownership details are complete. |
-| Formulaic decision language | 20 | Existing reasoning avoids empty phrases such as “after considering various options” when no concrete meaning follows. Do not grade the quality or presence of decisions. |
-| Inflated implementation language | 20 | Existing implementation descriptions avoid unsupported superlatives or stock claims such as “seamlessly integrated,” “robust,” or “highly scalable.” Do not assess technical correctness. |
-| Generic verification or status claims | 20 | Existing statements avoid stock certainty such as “comprehensive testing proved reliability” or inflated wording that makes a proposal sound proven. A concise table or overview may state a concrete completion status that the detailed case later explains. Score the wording pattern only; flag actual status or verification errors separately. Do not grade whether verification exists or is sufficient. |
+| Pattern | Severity | `pass_boundary` | `fail_boundary` | `edge_cases` |
+| --- | --- | --- | --- | --- |
+| Generic problem framing | `BLOCKING` | Problem statements name concrete constraints without empty boilerplate ("needed a scalable solution"). | 1 or more problem statements use generic boilerplate adding no concrete detail. | Brief domain label followed immediately by concrete bottleneck -> `PASS`. |
+| Ownership boilerplate | `BLOCKING` | Zero statements use vague filler ("played a key role", "was deeply involved"). | 1 or more vague ownership fillers appear. | Concrete verb naming the exact component built -> `PASS`. |
+| Formulaic decision language | `BLOCKING` | Reasoning states concrete trade-offs without empty phrases ("after considering various options"). | 1 or more formulaic decision fillers appear without concrete meaning. | Short factual summary of two named alternatives -> `PASS`. |
+| Inflated implementation language | `BLOCKING` | Implementation descriptions avoid unsupported superlatives ("seamlessly integrated", "robust", "highly scalable"). | 1 or more unsupported superlatives or stock hype terms appear. | Technical term used with measured evidence (e.g., "p99 < 50ms") -> `PASS`. |
+| Generic verification or status claims | `BLOCKING` | Verification statements cite concrete status without stock certainty ("comprehensive testing proved reliability"). | 1 or more inflated certainty phrases make an unverified proposal sound proven. | Concise overview table stating a concrete status explained later in the case -> `PASS`. |
 
-The Ask-to-ChatGPT answer supplied qualitative priorities: problem, ownership, decisions/trade-offs, implementation, and verification. It supplied no point weights. The equal weights and slop-pattern interpretation above are local design choices, not research-derived weights or a portfolio quality standard.
-
-Record the exact text or caption location and visible slop span **before** assigning each percentage score (critique-before-score). Run `scripts/check_slop.py --strict` first; calibrate any future weight revisions from stratified EN/KO error analysis rather than ad hoc intuition. A missing problem detail, ownership detail, decision, implementation detail, verification, or result is not slop and does not lower this score. A diagram alone does not establish facts; flag any evidence concern separately.
+Record the exact section/caption ID (`SEC-nn`), text location, and visible slop span **before** assigning `PASS` or `FAIL` (critique-before-verdict). Run `scripts/check_slop.py --strict` first. A missing problem detail, ownership detail, decision, implementation detail, verification, or result is not slop and does not cause `FAIL`. A diagram alone does not establish facts; flag any evidence concern separately.
 
 ## Research basis
 

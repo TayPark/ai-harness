@@ -1549,6 +1549,20 @@ PACKET_SPECS: dict[str, dict[str, Any]] = {
             "uncommitted_state": {"preserved", "stashed", "reverted"},
         },
     },
+    "OperationClosurePacket": {
+        "required": {
+            "schema_version": str,
+            "task_id": str,
+            "op_slice_id": str,
+            "stage_refs": list,
+            "observation_window_complete": bool,
+            "slo_met": bool,
+            "cost_within_ceiling": bool,
+            "incident_ids": list,
+            "status": str,
+        },
+        "enums": {"status": {"PASS", "FAIL", "PENDING_OBSERVATION"}},
+    },
 }
 
 PACKET_KEY_TIERS: dict[str, int] = {
@@ -1598,6 +1612,8 @@ PACKET_KEY_TIERS: dict[str, int] = {
 
 
 def _infer_packet_type(data: dict[str, Any]) -> str | None:
+    if "op_slice_id" in data:
+        return "OperationClosurePacket"
     if "verdict" in data:
         return "ReviewVerdict"
     if "failure_type" in data:
@@ -1648,6 +1664,7 @@ def validate_packet(
     packet_type: str | None = None,
     base_dir: Path | None = None,
     state_file: Path | None = None,
+    implementer_packet: Path | None = None,
 ) -> tuple[bool, list[str], dict[str, Any]]:
     errors: list[str] = []
     if not packet_path.is_file():
@@ -1721,6 +1738,13 @@ def validate_packet(
                 _verify_file_reference(f"[ReturnPacket] artifacts[{idx}]", art, allowed_roots, errors)
 
     if resolved_type == "TaskRequest":
+        if "risk_tier" in data and data["risk_tier"] is not None:
+            if data["risk_tier"] not in {"T1", "T2", "T3"}:
+                errors.append(f"[TaskRequest] invalid risk_tier={data['risk_tier']!r}; allowed=['T1', 'T2', 'T3']")
+        if "acceptance_criteria" in data and data["acceptance_criteria"] is not None:
+            ac = data["acceptance_criteria"]
+            if not isinstance(ac, list) or not all(isinstance(x, str) and x.strip() for x in ac):
+                errors.append("[TaskRequest] acceptance_criteria must be a list of non-empty strings")
         if "budget" in data and data["budget"] is not None:
             budget = data["budget"]
             if not isinstance(budget, dict):
@@ -1780,6 +1804,115 @@ def validate_packet(
                             f"[{resolved_type}] cache_metrics cached_read_tokens ({read_tok}) + "
                             f"cache_write_tokens ({write_tok}) exceeds input_tokens ({in_tok})"
                         )
+
+    if resolved_type in ("TaskRequest", "ReturnPacket", "ReviewVerdict"):
+        slice_id = data.get("slice_id")
+        if slice_id is not None:
+            if not isinstance(slice_id, str) or not re.fullmatch(r"[0-9]{2,}", slice_id):
+                errors.append(f"[{resolved_type}] slice_id must match ^[0-9]{{2,}}$; got {slice_id!r}")
+                slice_id = None
+        if "stage_refs" in data and data["stage_refs"] is not None:
+            refs = data["stage_refs"]
+            if not isinstance(refs, list) or not refs or len(refs) != len(set(refs)):
+                errors.append(f"[{resolved_type}] stage_refs must be a non-empty unique list")
+            else:
+                for ref in refs:
+                    m = re.fullmatch(r"(REQ|PLAN|IMPL|VER|OP|SEC)-([0-9]{2,})", ref) if isinstance(ref, str) else None
+                    if not m:
+                        errors.append(f"[{resolved_type}] invalid stage_ref={ref!r}")
+                    elif slice_id is not None and m.group(2) != slice_id:
+                        errors.append(
+                            f"[{resolved_type}] stage_ref {ref!r} does not match slice_id {slice_id!r}"
+                        )
+
+    if resolved_type == "ReviewVerdict":
+        if "independent_verifier" in data and data["independent_verifier"] is not None:
+            if not isinstance(data["independent_verifier"], bool):
+                errors.append("[ReviewVerdict] independent_verifier must be a boolean")
+        if "alignment_slices" in data and data["alignment_slices"] is not None:
+            slices = data["alignment_slices"]
+            if not isinstance(slices, list):
+                errors.append("[ReviewVerdict] alignment_slices must be a list")
+            else:
+                seen_slices: set[str] = set()
+                for idx, sl in enumerate(slices):
+                    if not isinstance(sl, dict):
+                        errors.append(f"[ReviewVerdict] alignment_slices[{idx}] must be an object")
+                        continue
+                    sid = sl.get("slice_id")
+                    if not isinstance(sid, str) or not re.fullmatch(r"[0-9]{2,}", sid) or sid in seen_slices:
+                        errors.append(f"[ReviewVerdict] alignment_slices[{idx}] invalid or duplicate slice_id={sid!r}")
+                        continue
+                    seen_slices.add(sid)
+                    srefs = sl.get("stage_refs")
+                    if not isinstance(srefs, list) or len(srefs) < 2 or len(srefs) != len(set(srefs)):
+                        errors.append(f"[ReviewVerdict] alignment_slices[{idx}] stage_refs must contain >=2 unique refs")
+                    else:
+                        for ref in srefs:
+                            m = re.fullmatch(r"(REQ|PLAN|IMPL|VER|OP|SEC)-([0-9]{2,})", ref) if isinstance(ref, str) else None
+                            if not m:
+                                errors.append(f"[ReviewVerdict] alignment_slices[{idx}] invalid stage_ref={ref!r}")
+                            elif m.group(2) != sid:
+                                errors.append(
+                                    f"[ReviewVerdict] alignment_slices[{idx}] stage_ref {ref!r} does not match slice_id {sid!r}"
+                                )
+                    st = sl.get("status")
+                    if st not in {"PASS", "FAIL", "INSUFFICIENT_EVIDENCE"}:
+                        errors.append(f"[ReviewVerdict] alignment_slices[{idx}] invalid status={st!r}")
+                    elif st == "FAIL" and data.get("verdict") == "PASS":
+                        errors.append(
+                            f"[ReviewVerdict] alignment_slices[{idx}] (slice {sid}) is FAIL; verdict cannot be PASS"
+                        )
+        if implementer_packet is not None:
+            imp_ok, imp_errs, imp_data = validate_packet(implementer_packet, packet_type="ReturnPacket", base_dir=base_dir)
+            if not imp_ok:
+                errors.append(f"[ReviewVerdict] invalid implementer_packet: {'; '.join(imp_errs)}")
+            else:
+                if data.get("task_id") != imp_data.get("task_id"):
+                    errors.append(
+                        f"[ReviewVerdict] task_id={data.get('task_id')!r} does not match implementer task_id={imp_data.get('task_id')!r}"
+                    )
+                if data.get("target_revision") != imp_data.get("target_revision"):
+                    errors.append(
+                        f"[ReviewVerdict] target_revision={data.get('target_revision')!r} does not match implementer target_revision={imp_data.get('target_revision')!r}"
+                    )
+                imp_sess = imp_data.get("session_id")
+                rev_sess = data.get("reviewer_session_id")
+                if isinstance(imp_sess, str) and imp_sess.strip() and isinstance(rev_sess, str) and rev_sess.strip() and imp_sess == rev_sess:
+                    errors.append("[ReviewVerdict] same-session self-certification blocked (reviewer_session_id == implementer session_id)")
+                if data.get("verdict") == "PASS":
+                    if data.get("independent_verifier") is not True:
+                        errors.append("[ReviewVerdict] independent_verifier=true required for PASS when cross-checking implementer packet")
+                    elif imp_data.get("model_used") == data.get("reviewer_model") and not (isinstance(rev_sess, str) and rev_sess.strip()):
+                        errors.append("[ReviewVerdict] same model without distinct reviewer_session_id cannot self-certify PASS")
+
+    if resolved_type == "OperationClosurePacket":
+        op_sid = data.get("op_slice_id")
+        if not isinstance(op_sid, str) or not re.fullmatch(r"[0-9]{2,}", op_sid):
+            errors.append(f"[OperationClosurePacket] op_slice_id must match ^[0-9]{{2,}}$; got {op_sid!r}")
+            op_sid = None
+        refs = data.get("stage_refs")
+        if not isinstance(refs, list) or not refs or len(refs) != len(set(refs)):
+            errors.append("[OperationClosurePacket] stage_refs must be a non-empty unique list")
+        else:
+            for ref in refs:
+                m = re.fullmatch(r"(REQ|PLAN|IMPL|VER|OP|SEC)-([0-9]{2,})", ref) if isinstance(ref, str) else None
+                if not m:
+                    errors.append(f"[OperationClosurePacket] invalid stage_ref={ref!r}")
+                elif op_sid is not None and m.group(2) != op_sid:
+                    errors.append(f"[OperationClosurePacket] stage_ref {ref!r} does not match op_slice_id {op_sid!r}")
+            if op_sid is not None and f"OP-{op_sid}" not in refs:
+                errors.append(f"[OperationClosurePacket] stage_refs must include 'OP-{op_sid}'")
+        inc_ids = data.get("incident_ids")
+        if not isinstance(inc_ids, list) or not all(isinstance(x, str) and x.strip() for x in inc_ids):
+            errors.append("[OperationClosurePacket] incident_ids must be a list of non-empty strings")
+        if data.get("status") == "PASS":
+            if data.get("observation_window_complete") is not True:
+                errors.append("[OperationClosurePacket] status cannot be PASS while observation_window_complete is false")
+            if data.get("slo_met") is not True or data.get("cost_within_ceiling") is not True:
+                errors.append("[OperationClosurePacket] status cannot be PASS when slo_met or cost_within_ceiling is false")
+            if inc_ids and data.get("postmortem_closed") is False:
+                errors.append("[OperationClosurePacket] status cannot be PASS with unclosed postmortem")
 
     eff_state = state_file
     if eff_state is None and isinstance(data.get("run_id"), str) and RUN_ID_RE.match(data["run_id"]):
@@ -2094,6 +2227,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Run state JSON (default: .work/handoffs/<run_id>/.state.json under cwd when it exists)",
     )
+    p_validate.add_argument(
+        "--implementer-packet",
+        default=None,
+        help="Optional ReturnPacket JSON to cross-check ReviewVerdict revision and verifier independence",
+    )
     p_validate.add_argument("--log-benchmark", action="store_true", help="Append observation to benchmarks.jsonl")
     add_home(p_validate)
     p_validate.add_argument("--role", default=None)
@@ -2190,6 +2328,7 @@ def main(argv: list[str] | None = None) -> int:
             packet_type=args.packet_type,
             base_dir=base_dir,
             state_file=Path(args.state_file) if args.state_file else None,
+            implementer_packet=Path(args.implementer_packet) if args.implementer_packet else None,
         )
         if args.log_benchmark:
             cm = data.get("cache_metrics") if isinstance(data.get("cache_metrics"), dict) else {}

@@ -1,6 +1,6 @@
 {
   "skill_version": "1.0.0",
-  "rubric_version": "1.0.0",
+  "rubric_version": "2.0.0",
   "assessment_id": "contradictory-prompt",
   "input": {
     "source_id": "contradictory-prompt",
@@ -9,10 +9,16 @@
     "source_usable": true
   },
   "policy": {
-    "overall_min": 90,
-    "interface_min": 4,
-    "testability_min": 4,
-    "reproducibility_min": 4
+    "blocking_dimensions": [
+      "clarity",
+      "completeness",
+      "decomposition",
+      "interface_contracts",
+      "implementability",
+      "testability",
+      "reproducibility",
+      "agent_executability"
+    ]
   },
   "requirements": [
     {
@@ -36,9 +42,6 @@
   "dimensions": [
     {
       "dimension_id": "clarity",
-      "weight": 10,
-      "score": 1,
-      "weighted_score": 2.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -49,19 +52,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for clarity"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify clarity with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "clarity failed pass_boundary (prior score 1/5)"
       ]
     },
     {
       "dimension_id": "completeness",
-      "weight": 10,
-      "score": 1,
-      "weighted_score": 2.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -72,19 +76,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for completeness"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify completeness with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "completeness failed pass_boundary (prior score 1/5)"
       ]
     },
     {
       "dimension_id": "decomposition",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -95,19 +100,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for decomposition"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify decomposition with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "decomposition failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "interface_contracts",
-      "weight": 15,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -118,19 +124,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for interface_contracts"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify interface_contracts with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "interface_contracts failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "implementability",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -141,19 +148,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for implementability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify implementability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "implementability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "testability",
-      "weight": 15,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -164,19 +172,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for testability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify testability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "testability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "reproducibility",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -187,19 +196,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for reproducibility"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify reproducibility with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reproducibility failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "reliability",
-      "weight": 5,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -210,19 +220,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for reliability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify reliability with executable acceptance evidence"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reliability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "observability",
-      "weight": 5,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -233,19 +244,20 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for observability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify observability with executable acceptance evidence"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "observability failed pass_boundary (prior score 0/5)"
       ]
     },
     {
       "dimension_id": "agent_executability",
-      "weight": 10,
-      "score": 0,
-      "weighted_score": 0.0,
       "evidence": [
         {
           "quote": "Store every record forever. Delete every record immediately. Both are mandatory with no priority rule.",
@@ -256,12 +268,16 @@
       "evidence_gaps": [
         "Critical details absent or incomplete for agent_executability"
       ],
-      "score_caps": [],
       "failure_risks": [
         "Implementation requires unconfirmed choices"
       ],
       "recommended_changes": [
         "Specify agent_executability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "agent_executability failed pass_boundary (prior score 0/5)"
       ]
     }
   ],
@@ -306,7 +322,7 @@
     }
   ],
   "acceptance_gates": {
-    "overall": false,
+    "all_blocking_dimensions": false,
     "interface_contracts": false,
     "testability": false,
     "reproducibility": false,
@@ -314,7 +330,6 @@
     "component_readiness": true
   },
   "reviewer_disagreements": [],
-  "total_score": 4.0,
   "status": "BLOCKED",
   "reassessment": null,
   "run_metadata": {
@@ -348,5 +363,10 @@
   "gate_name": "SPECIFICATION_ASSESSMENT",
   "input_hash": "d25cfe247d7d67a085a424b0567c6720c81181e168545f2b2e62b45c006d0456",
   "hash_method": "stdlib-json-v1-no-report_hash",
-  "report_hash": "77d6ed3da069b2550cb529f531db7bcc0822cd36d8240811ed826ade7a184ed1"
+  "report_hash": "05a3e3bff4d8cbb6a6b806aca220c88e1b3c549e5366e4d5385e62a3a05a26d1",
+  "summary_counts": {
+    "passed_count": 0,
+    "failed_blocking_count": 8,
+    "failed_advisory_count": 2
+  }
 }
