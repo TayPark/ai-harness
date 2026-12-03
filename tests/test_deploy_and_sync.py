@@ -1,0 +1,122 @@
+"""Unit tests for scripts/deploy-and-sync.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+from pathlib import Path
+
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "deploy-and-sync.py"
+SPEC = importlib.util.spec_from_file_location("deploy_and_sync", SCRIPT_PATH)
+assert SPEC and SPEC.loader
+deploy_mod = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(deploy_mod)
+
+
+def _git(repo: Path, *args: str) -> str:
+    res = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return res.stdout.strip()
+
+
+def _init_repo_with_remote(tmp_path: Path) -> tuple[Path, Path]:
+    bare = tmp_path / "remote.git"
+    work = tmp_path / "work"
+    bare.mkdir()
+    _git(bare, "init", "--bare", "-b", "main")
+    work.mkdir()
+    _git(work, "init", "-b", "main")
+    _git(work, "config", "user.name", "Test User")
+    _git(work, "config", "user.email", "test@example.com")
+    (work / "README.md").write_text("# test\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-m", "init")
+    _git(work, "remote", "add", "origin", str(bare))
+    _git(work, "push", "-u", "origin", "main")
+    return work, bare
+
+
+def test_rejects_main_branch(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
+    assert rc == 1
+
+
+def test_rejects_dirty_worktree(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/demo")
+    (work / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
+    rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
+    assert rc == 1
+
+
+def test_dry_run_leaves_remote_unchanged(tmp_path: Path) -> None:
+    work, bare = _init_repo_with_remote(tmp_path)
+    before_remote = _git(bare, "rev-parse", "refs/heads/main")
+    _git(work, "checkout", "-b", "feat/demo")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "feat: add a")
+
+    rc = deploy_mod.deploy_and_sync(work, strategy="rebase", execute=False, skip_gates=True, skip_sync=True)
+    assert rc == 0
+    assert _git(bare, "rev-parse", "refs/heads/main") == before_remote
+    assert _git(work, "rev-parse", "--abbrev-ref", "HEAD") == "feat/demo"
+
+
+def test_execute_rebase_pushes_linear_history_and_deletes_branch(tmp_path: Path) -> None:
+    work, bare = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/rebase-test")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "feat: commit 1")
+    (work / "b.txt").write_text("b\n", encoding="utf-8")
+    _git(work, "add", "b.txt")
+    _git(work, "commit", "-m", "feat: commit 2")
+
+    rc = deploy_mod.deploy_and_sync(
+        work,
+        strategy="rebase",
+        execute=True,
+        delete_branch=True,
+        skip_gates=True,
+        skip_sync=True,
+    )
+    assert rc == 0
+    assert _git(work, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert _git(bare, "rev-parse", "refs/heads/main") == _git(work, "rev-parse", "HEAD")
+    subjects = _git(work, "log", "--format=%s", "-n", "3").splitlines()
+    assert subjects == ["feat: commit 2", "feat: commit 1", "init"]
+    branches = _git(work, "branch", "--list", "feat/rebase-test")
+    assert branches == ""
+
+
+def test_execute_squash_creates_single_commit_and_pushes(tmp_path: Path) -> None:
+    work, bare = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/squash-test")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "wip 1")
+    (work / "b.txt").write_text("b\n", encoding="utf-8")
+    _git(work, "add", "b.txt")
+    _git(work, "commit", "-m", "wip 2")
+
+    rc = deploy_mod.deploy_and_sync(
+        work,
+        strategy="squash",
+        message="feat: squashed release",
+        execute=True,
+        delete_branch=True,
+        skip_gates=True,
+        skip_sync=True,
+    )
+    assert rc == 0
+    assert _git(work, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert _git(bare, "rev-parse", "refs/heads/main") == _git(work, "rev-parse", "HEAD")
+    subjects = _git(work, "log", "--format=%s", "-n", "2").splitlines()
+    assert subjects == ["feat: squashed release", "init"]
+    assert _git(work, "branch", "--list", "feat/squash-test") == ""
