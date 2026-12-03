@@ -229,11 +229,11 @@ class HarnessLifecycleTests(unittest.TestCase):
                 "schema_version": "1.0",
                 "task_id": "T-01",
                 "failure_type": "logic_fail",
+                "decision_needed": "Confirm fallback",
                 "attempts_made": 2,
                 "uncommitted_state": "preserved",
-                "error_trace_excerpt": "AssertionError",
                 "root_cause_hypothesis": "Edge case",
-                "decision_needed": "Confirm fallback",
+                "error_trace_excerpt": "AssertionError",
             },
         }
         for ptype, payload in valid_packets.items():
@@ -259,6 +259,62 @@ class HarnessLifecycleTests(unittest.TestCase):
         ok, errs, _ = harness.validate_packet(big_file)
         self.assertFalse(ok)
         self.assertTrue(any("4096 bytes" in e for e in errs))
+
+        # Non-answer-first key ordering fails mechanically
+        bad_order_cases = [
+            (
+                "esc_order.json",
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-01",
+                    "failure_type": "logic_fail",
+                    "attempts_made": 2,
+                    "uncommitted_state": "preserved",
+                    "root_cause_hypothesis": "Edge case",
+                    "error_trace_excerpt": "AssertionError",
+                    "decision_needed": "Confirm fallback",
+                },
+                "decision_needed",
+            ),
+            (
+                "verdict_order.json",
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-01",
+                    "target_revision": "def456",
+                    "reviewer_model": "gemini-4-neon",
+                    "critical_findings": [],
+                    "non_blocking_notes": [],
+                    "checks_run": ["pytest"],
+                    "verdict": "PASS",
+                },
+                "verdict",
+            ),
+            (
+                "ret_order.json",
+                {
+                    "schema_version": "1.0",
+                    "task_id": "T-01",
+                    "role": "implementer",
+                    "model_used": "gemini-4-hydrogen-medium",
+                    "changed_files": ["src/app.py"],
+                    "evidence": ["pytest -> 1 passed"],
+                    "status": "complete",
+                    "target_revision": "def456",
+                    "summary": "Done",
+                },
+                "status",
+            ),
+        ]
+        for fname, payload, bad_key in bad_order_cases:
+            bad_file = pkt_dir / fname
+            bad_file.write_text(json.dumps(payload), encoding="utf-8")
+            ok, errs, _ = harness.validate_packet(bad_file)
+            self.assertFalse(ok, f"{fname} unexpectedly passed")
+            self.assertTrue(
+                any("key order violation" in e and bad_key in e for e in errs),
+                f"{fname} missing key order violation for {bad_key}: {errs}",
+            )
 
     def test_check_scope_and_benchmark_logging(self) -> None:
         repo = self.home / "repo"
@@ -901,11 +957,11 @@ class HarnessLifecycleTests(unittest.TestCase):
                     "role": "implementer",
                     "model_used": "gemini-4-hydrogen-medium",
                     "status": "complete",
+                    "stop_reason": "completed",
                     "target_revision": "rev2",
                     "summary": "Done",
                     "changed_files": ["src/a.py"],
                     "evidence": ["pytest -> ok"],
-                    "stop_reason": "completed",
                 }
             ),
             encoding="utf-8",

@@ -1532,11 +1532,11 @@ PACKET_SPECS: dict[str, dict[str, Any]] = {
             "schema_version": str,
             "task_id": str,
             "failure_type": str,
+            "decision_needed": str,
             "attempts_made": int,
             "uncommitted_state": str,
-            "error_trace_excerpt": str,
             "root_cause_hypothesis": str,
-            "decision_needed": str,
+            "error_trace_excerpt": str,
         },
         "enums": {
             "failure_type": {
@@ -1549,6 +1549,51 @@ PACKET_SPECS: dict[str, dict[str, Any]] = {
             "uncommitted_state": {"preserved", "stashed", "reverted"},
         },
     },
+}
+
+PACKET_KEY_TIERS: dict[str, int] = {
+    # Tier 1: Identity
+    "schema_version": 1,
+    "task_id": 1,
+    # Tier 2: Decision / Status
+    "role": 2,
+    "model_used": 2,
+    "reviewer_model": 2,
+    "base_sha": 2,
+    "consent_ref": 2,
+    "status": 2,
+    "verdict": 2,
+    "failure_type": 2,
+    "stop_reason": 2,
+    "decision_needed": 2,
+    "objective": 2,
+    "target_revision": 2,
+    "summary": 2,
+    # Tier 3: Details / Evidence
+    "write_scope": 3,
+    "inputs": 3,
+    "constraints": 3,
+    "required_reading": 3,
+    "verification_commands": 3,
+    "budget": 3,
+    "changed_files": 3,
+    "evidence": 3,
+    "critical_findings": 3,
+    "non_blocking_notes": 3,
+    "checks_run": 3,
+    "attempts_made": 3,
+    "uncommitted_state": 3,
+    "root_cause_hypothesis": 3,
+    "error_trace_excerpt": 3,
+    "assumptions": 3,
+    "limitations": 3,
+    "open_questions": 3,
+    # Tier 4: Data Plane Pointers & Telemetry
+    "artifacts": 4,
+    "shared_prefix_ref": 4,
+    "cache_cohort": 4,
+    "cache_key": 4,
+    "cache_metrics": 4,
 }
 
 
@@ -1643,6 +1688,21 @@ def validate_packet(
     for field, allowed in spec["enums"].items():
         if field in data and isinstance(data[field], str) and data[field] not in allowed:
             errors.append(f"[{resolved_type}] invalid {field}={data[field]!r}; allowed={sorted(allowed)}")
+
+    max_tier = 0
+    max_tier_key = ""
+    for key in data.keys():
+        tier = PACKET_KEY_TIERS.get(key)
+        if tier is None:
+            continue
+        if tier < max_tier:
+            errors.append(
+                f"[{resolved_type}] key order violation: '{key}' (tier {tier}) "
+                f"must appear before '{max_tier_key}' (tier {max_tier})"
+            )
+        elif tier > max_tier:
+            max_tier = tier
+            max_tier_key = key
 
     if resolved_type == "EscalationPacket" and isinstance(data.get("attempts_made"), int) and not isinstance(data.get("attempts_made"), bool):
         if data["attempts_made"] < 1:

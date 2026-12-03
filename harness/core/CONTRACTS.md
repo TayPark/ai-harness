@@ -17,9 +17,9 @@ Cross-host multi-agent runs (Antigravity, Claude Code, Codex) use a **2-layer fi
 Order envelope keys **answer-first, detail-last** for sequential readers (streaming parsers, orchestrator routers, and truncated contexts):
 
 1. **Identity**: `schema_version`, `task_id`
-2. **Decision / Status**: `status`, `verdict`, `stop_reason`, `decision_needed`, `summary`
+2. **Decision / Status**: `status`, `verdict`, `failure_type`, `stop_reason`, `decision_needed`, `objective`, `summary`
 3. **Details / Evidence**: `changed_files`, `evidence`, `critical_findings`, `root_cause_hypothesis`, `error_trace_excerpt`
-4. **Data Plane Pointers & Telemetry**: `artifacts`, `cache_cohort`, `cache_metrics`
+4. **Data Plane Pointers & Telemetry**: `artifacts`, `shared_prefix_ref`, `cache_cohort`, `cache_key`, `cache_metrics`
 
 Emitting decision fields first assumes verification or hidden reasoning completes before final JSON serialization (multi-turn tool loops or reasoning models). For single-shot non-reasoning calls, complete analysis in a separate step before serializing the envelope so the model does not commit to a verdict before inspecting evidence.
 
@@ -61,10 +61,10 @@ Emitting decision fields first assumes verification or hidden reasoning complete
   "summary": "Concise factual summary",
   "changed_files": [],
   "evidence": ["command -> observed output"],
-  "artifacts": [],
   "assumptions": [],
   "limitations": [],
   "open_questions": [],
+  "artifacts": [],
   "cache_cohort": "ro | rw | verify | none",
   "cache_metrics": {"input_tokens": 0, "cached_read_tokens": 0, "cache_write_tokens": 0}
 }
@@ -136,7 +136,7 @@ Reference only when a custom runner invokes provider APIs directly (CLI hosts ma
 ## Mechanical Validation and Runtime Hook Enforcement
 
 - Freeze deterministic Layer 3 snapshots with `python3 harness/scripts/harness.py freeze-prefix --output <path> --input <f1> [<f2> ...]`.
-- Validate every emitted JSON envelope, optional `budget` bounds, optional `stop_reason` enum, and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
+- Validate every emitted JSON envelope, tier key ordering (Identity -> Decision/Status -> Details/Evidence -> Data Plane Pointers & Telemetry), optional `budget` bounds, optional `stop_reason` enum, and artifact hash with `python3 harness/scripts/harness.py validate-packet <file>`.
 - Verify worker `write_scope` compliance before review or integration with `python3 harness/scripts/harness.py check-scope <task_request.json> --repo <dir>`.
 - Track stateful strikes and budget consumption in `.work/handoffs/<run_id>/.state.json` (written by the orchestrator). `validate-packet <file> [--state-file <path>]` reads `--state-file`, or that default path under the current directory when the packet `run_id` has a state file, and fails with `stop_reason=two_strike_halt` (`consecutive_failures >= 2`) or the matching budget `stop_reason` (iterations, duration, tokens, cost against `TaskRequest.budget`).
 - Enforce runtime boundaries on Antigravity via `harness.py` hook subcommands:
