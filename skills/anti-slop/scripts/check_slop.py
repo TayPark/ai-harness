@@ -49,7 +49,9 @@ EN_BUZZWORDS_RE = re.compile(
     r"revolutioniz(?:e|ed|es|ing)|seamless(?:ly)?|robust(?:ness)?|"
     r"aforementioned|spearhead(?:ed|ing|s)?|showcas(?:e|ed|es|ing)|"
     r"unprecedented|realms?|beacons?|intricate(?:ly)?|meticulous(?:ly)?|"
-    r"bolster(?:ed|ing|s)?|garner(?:ed|ing|s)?|interplay"
+    r"bolster(?:ed|ing|s)?|garner(?:ed|ing|s)?|interplay|"
+    r"leverag(?:e|ed|es|ing)|facilitat(?:e|ed|es|ing)|encompass(?:ed|es|ing)?|"
+    r"crucial|nuanced|vibrant|cornerstone|paradigm\s+shift|watershed\s+moment"
     r")\b",
     re.I,
 )
@@ -83,6 +85,11 @@ EN_FORMULA_RULES: list[tuple[str, re.Pattern[str]]] = [
     ),
     ("en-let-that-sink-in", re.compile(r"\blet\s+that\s+sink\s+in\b", re.I)),
     ("en-read-that-again", re.compile(r"\bread\s+that\s+again\b", re.I)),
+    ("en-here-is-the-thing", re.compile(r"\bhere(?:'s|\s+is)\s+the\s+thing\b", re.I)),
+    ("en-truth-is", re.compile(r"\bthe\s+truth\s+is\s*:", re.I)),
+    ("en-what-really-matters", re.compile(r"\bwhat\s+really\s+matters\s+is\b", re.I)),
+    ("en-real-win", re.compile(r"\bthat(?:'s|\s+is)\s+the\s+real\s+win\b", re.I)),
+    ("en-message-was-clear", re.compile(r"\bthe\s+message\s+was\s+clear\s*:", re.I)),
     (
         "en-end-of-the-day",
         re.compile(r"\bat\s+the\s+end\s+of\s+the\s+day\b", re.I),
@@ -112,7 +119,9 @@ KO_TRANSLATIONESE_RULES: list[tuple[str, re.Pattern[str], str]] = [
     ),
     ("ko-passive-suffix-yeojida", re.compile(r"[가-힣]+여진다"), "high"),
     ("ko-e-iss-eoseo", re.compile(r"에\s*있어서"), "high"),
-    ("ko-beyond-mere", re.compile(r"단순한\s+[^\n.?!]{1,30}\s+넘어"), "high"),
+    ("ko-beyond-mere", re.compile(r"단순한\s+[^\n.?!]{1,30}\s+(?:넘어|아니라)"), "high"),
+    ("ko-based-on-calque", re.compile(r"에\s*기반하여"), "med"),
+    ("ko-achieve-success", re.compile(r"성공을\s*달성|결과를\s*전달"), "high"),
     (
         "ko-nominal-ending",
         re.compile(r"(?:하는\s*것을\s*제공합니다|를\s*도모합니다|을\s*도모합니다|를\s*제고합니다|을\s*제고합니다)"),
@@ -162,13 +171,15 @@ KO_FORMULA_RULES: list[tuple[str, re.Pattern[str]]] = [
     (
         "ko-ai-metaphor",
         re.compile(
-            r"논의의\s*무늬|생각을\s*벼리|의미를\s*길어\s*올리|진단은\s*서늘하다|경고는\s*아프다"
+            r"논의의\s*무늬|생각을\s*벼리|의미를\s*길어\s*올리|진단은\s*서늘하다|경고는\s*아프다|"
+            r"마음을\s*포개|인식을\s*틔우|세\s*가지\s*렌즈|태피스트리|세\s*기둥|핵심\s*기둥"
         ),
     ),
 ]
 
 KO_SCAFFOLD_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("ko-great-question", re.compile(r"좋은\s*질문|날카로운\s*지적")),
+    ("ko-examine-in-post", re.compile(r"이\s*글에서는\s+[^\n.?!]{1,40}\s*살펴보겠")),
     ("ko-hope-helps", re.compile(r"도움이\s*되셨기를")),
     ("ko-more-questions", re.compile(r"추가\s*질문이\s*있으시면")),
 ]

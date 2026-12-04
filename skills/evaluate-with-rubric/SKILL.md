@@ -75,23 +75,8 @@ Run the built-in checks from this directory with `python3 -m unittest discover -
 
 Use `--collected-at 2026-01-01T00:00:00Z` to reproduce a packet byte for byte from unchanged inputs. The default time is the current UTC time.
 
-## Packet Scope & Privacy
+## Packet Scope, Decision Rules & Anti-Rubber-Stamp Audit
 
-- A packet records each discovered file's relative path, SHA-256 digest when available, size, collection time, inclusion result, and inspection result. It contains text only for included UTF-8 files. Symlink entries contain a hash of the link destination, not destination text.
-- The scanner redacts common credential assignments, bearer tokens, AWS and GitHub token forms, email addresses, and South Korean resident registration number patterns. It omits common secret-file names, non-UTF-8 files, files over 1,000,000 bytes, symbolic links, and special files.
-- The scanner skips `.git`, `.venv`, `node_modules`, build/cache folders, and `.work`, recording them as scope exclusions. Changes inside excluded folders are outside stale-packet detection.
-- The scanner sends no data, does not modify the target, and refuses to overwrite an existing output file.
-- Redaction is pattern-based and cannot catch every secret. Inspect the packet before sharing it, and exclude unrelated personal or confidential files.
-- A packet ID is an integrity check over relative paths and digests, not a cryptographic signature.
-
-## Decision Rules & Anti-Rubber-Stamp Audit
-
-The validator checks report structure, packet ID, rubric version, target type, all rubric IDs, evidence references, binary statuses, severity-aware pass/fail counts, applicability, critical conditions, numbered `alignment_slices` matching (`REQ-01`/`PLAN-01`/`IMPL-01`/`VER-01`/`OP-01`), and current target snapshot. It returns `STALE` if target evidence or a supplied rubric changed.
-
-Every dimension is evaluated strictly as `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, or `NOT_APPLICABLE` (only when marked `optional` in the rubric). Any triggered critical condition, any `FAIL` on a `BLOCKING` dimension, or any `FAIL` in `alignment_slices` yields `FAIL`. Required dimensions, critical conditions, or slices with `INSUFFICIENT_EVIDENCE` yield `INCONCLUSIVE`. `ADVISORY` dimension failures are recorded in `failed_advisory_count` without blocking `PASS`.
-
-The validator checks contract rules and references, not truthfulness. Audit the returned report critically: confirm cited evidence genuinely satisfies `pass_boundary` and `clear_boundary`, challenge superficial rationale or overlooked failure modes, and reject rubber-stamping before relying on `PASS`.
-
-## Runtime & Limits
-
-Python 3.10 or newer using only the standard library. The scripts do not call models, browse, execute the target, patch files, or run incremental evaluation.
+- Redaction patterns, size/folder exclusions, stale-target hashing, binary decision rules, and `alignment_slices` validation are enforced mechanically in `scripts/common.py` and `scripts/validate_report.py` (`schemas/report.schema.json`, `schemas/report-v2.schema.json`).
+- Pattern redaction cannot catch every secret: inspect the generated packet before sharing externally and exclude confidential files. A packet ID is an integrity hash, not a cryptographic signature.
+- The validator enforces schema and reference contracts, not truthfulness: audit cited evidence against `pass_boundary` and `clear_boundary` and reject rubber-stamping before relying on `PASS`.

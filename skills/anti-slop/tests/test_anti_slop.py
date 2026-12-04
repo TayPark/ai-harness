@@ -239,6 +239,25 @@ class TestThresholdsAndCLI(unittest.TestCase):
         self.assertTrue(good_payload["strict_pass"])
         self.assertEqual(good_payload["total_findings"], 0)
 
+    def test_migrated_en_and_ko_literal_tells_detected(self) -> None:
+        en_res = check_slop.analyze_text(
+            "Here is the thing: what really matters is that we leverage crucial nuanced paradigm shift."
+        )
+        en_ids = {f["rule_id"] for f in en_res["findings"]}
+        self.assertIn("en-here-is-the-thing", en_ids)
+        self.assertIn("en-what-really-matters", en_ids)
+        self.assertFalse(en_res["strict_pass"])
+
+        ko_res = check_slop.analyze_text(
+            "이 글에서는 데이터에 기반하여 성공을 달성하는 세 가지 렌즈를 살펴보겠습니다."
+        )
+        ko_ids = {f["rule_id"] for f in ko_res["findings"]}
+        self.assertIn("ko-examine-in-post", ko_ids)
+        self.assertIn("ko-based-on-calque", ko_ids)
+        self.assertIn("ko-achieve-success", ko_ids)
+        self.assertIn("ko-ai-metaphor", ko_ids)
+        self.assertFalse(ko_res["strict_pass"])
+
 
 if __name__ == "__main__":
     unittest.main()

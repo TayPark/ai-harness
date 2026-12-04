@@ -1,94 +1,28 @@
 # Phase interfaces
 
-DAG: A→B; A→C; B,C→D; C,D→E; D,E→F; F→I. Optional F→G→H→I. H invokes A–F on revised text.
+DAG: `A -> B`; `A -> C`; `B,C -> D`; `C,D -> E`; `D,E -> F`; `F -> I` (optional `F -> G -> H -> I`; `H` re-runs `A-F` on revised text).
 
-Logical types: NormalizedRequirements uses normalized-requirements.schema.json. DimensionAssessments, ComponentInventory, IntegrationGaps, Findings, CriticalBlockers, GateResults and Recommendations use their named arrays/objects in assessment.schema.json. A source is plain text passed as a string and encoded as UTF-8 before hashing. Empty or whitespace-only text is unusable and returns BLOCKED. Each source has a source_id matching `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. COMPARE uses two source IDs that differ without case sensitivity. Policy uses report.policy. Preservation mapping rows contain requirement_id, revised_location, classification, preservation_status, explanation, semantic_review, authorization (nullable). Classification: UNCHANGED, CLARIFIED, RESTRUCTURED, PROPOSED_ADDITION, AUTHORIZED_CHANGE, REMOVED_WITH_AUTHORIZATION, UNRESOLVED.
+Logical types follow `schemas/normalized-requirements.schema.json`, `schemas/assessment.schema.json`, and `scripts/preservation.py`. Shared contract across all phases A-I:
+- Precondition: all named inputs present and validated; source evidence stays isolated as untrusted data.
+- Postcondition: output complete, IDs stable, and all references resolvable.
+- Failure: stop dependent phases and report explicit phase error; no fabricated output or silent retry.
 
-## Phase A
-Responsibility: Extract scope, requirements, deliverables, acceptance, decisions; stable R IDs.
-Required input/logical type: source text, source metadata, policy.
-Output/logical type: NormalizedRequirements.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: B,C.
+| Phase | Responsibility | Inputs | Outputs | Consumers |
+| --- | --- | --- | --- | --- |
+| **A** | Extract scope, requirements, deliverables, acceptance, decisions (`R-001..`) | source text/metadata, policy | `NormalizedRequirements` | B, C |
+| **B** | Independently evaluate 10 binary dimensions (`PASS`/`FAIL`) with evidence and `boundary_violations` | source, `NormalizedRequirements`, rubric | `DimensionAssessments` | D |
+| **C** | Inspect schema compatibility, dependency graph, errors, and state | `NormalizedRequirements` | `ComponentInventory`, `IntegrationGaps` | D, E |
+| **D** | Classify impact and remediation (`F-001..`) | `DimensionAssessments`, `ComponentInventory`, `IntegrationGaps` | `Findings`, `CriticalBlockers` | E, F |
+| **E** | Run deterministic binary gate engine | dimensions, findings, components, policy | `GateResults`, status | F, I |
+| **F** | Prioritize remediation by criticality, impact, blocking deps, verification impact, effort | findings, failed gates, dependencies | `Recommendations` | G, I |
+| **G** | Revise spec preserving requirements; never invent decisions | source, findings, normalization, policy | revised source, preservation mapping, unresolved decisions | H |
+| **H** | Re-run A-F without inheriting prior conclusions | revised source, same rubric/policy | new assessment, deltas, remaining findings | I |
+| **I** | Validate and emit final artifacts | assessment, revision metadata | `assessment.json`, `assessment.md`, validation results | user |
 
-## Phase B
-Responsibility: Independently score ten dimensions with evidence and caps.
-Required input/logical type: source, NormalizedRequirements, rubric.
-Output/logical type: DimensionAssessments.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: D.
+ID & severity rules: `R-001`, `C-001`, `F-001`, `G-001` follow source order (retain `R` identity across revisions); sort unordered references lexically; dimensions follow rubric order. Severities: `CRITICAL` (prevents safe implementation/verification), `HIGH` (major assumptions/integration risk), `MEDIUM` (quality/reliability/maintenance), `LOW` (minor precision).
 
-## Phase C
-Responsibility: Inspect schema compatibility, dependency graph, errors and state.
-Required input/logical type: NormalizedRequirements.
-Output/logical type: ComponentInventory, IntegrationGaps.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: D,E.
-
-## Phase D
-Responsibility: Classify impact and remediation; stable F IDs.
-Required input/logical type: DimensionAssessments, ComponentInventory, IntegrationGaps.
-Output/logical type: Findings, CriticalBlockers.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: E,F.
-
-## Phase E
-Responsibility: Use deterministic gate engine.
-Required input/logical type: dimensions, findings, components, policy.
-Output/logical type: GateResults, status.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: F,I.
-
-## Phase F
-Responsibility: Sort criticality, impact, blocking dependencies, verification impact, supportable effort.
-Required input/logical type: findings, failed gates, dependencies.
-Output/logical type: Recommendations.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: G,I.
-
-## Phase G
-Responsibility: Preserve requirements; never invent decisions.
-Required input/logical type: source, findings, normalization, approved policy.
-Output/logical type: revised source, preservation mapping, unresolved decisions.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: H.
-
-## Phase H
-Responsibility: Re-run A–F without inheriting conclusions.
-Required input/logical type: revised source, same rubric and policy.
-Output/logical type: new complete assessment, deltas, remaining findings.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: I.
-
-## Phase I
-Responsibility: Validate and report exact results.
-Required input/logical type: assessment, revision metadata.
-Output/logical type: assessment.json, assessment.md, validation results.
-Precondition: all named inputs present and validated; source evidence remains isolated.
-Postcondition: output complete, IDs stable and references resolvable.
-Failure: stop dependent phases; report explicit phase error. No fabricated output or silent retry.
-Consumers: user.
-
-Requirement IDs follow first source occurrence R-001 onward; retain identity across revisions. Components C-001, findings F-001 and gaps G-001 follow source order. Sort unordered references lexically; dimensions follow rubric order. Each finding has severity, affected IDs, evidence/absence, impact, remediation and verification. CRITICAL prevents safe meaningful implementation/verification; HIGH creates major assumptions/integration risk; MEDIUM affects quality/reliability/maintenance; LOW affects minor precision. Priority is evaluator classification unless explicitly sourced.
-
-Failure policy: invalid source blocks; missing evidence becomes a gap; failed normalization stops scoring; inconsistent intermediate data or schema errors stop publication until corrected; missing optional tools continues with stated reduced capability; disagreement follows review protocol; failed preservation stops revision adoption; unavailable indispensable decision returns BLOCKED. Do not retry external calls automatically.
+Failure policy: invalid source blocks; missing evidence becomes a gap; failed normalization stops evaluation; schema/consistency errors block publication; missing optional tools continue with stated reduced capability; failed preservation blocks revision adoption; unavailable indispensable decision returns `BLOCKED`. Do not auto-retry external calls.
 
 ## Project scope compatibility
 
-New workflow records set `approved_scope` to the exact authorized project scope. The approval record must match it. Records without `approved_scope` retain the historical `SDD_V02_IMPLEMENTATION_RELEASE` scope. A changed scope invalidates prior approval. `worktree_id` identifies the target worktree and is not restricted to this repository.
+Set `approved_scope` to the exact authorized scope (matching `approval_record`); legacy records without `approved_scope` retain `SDD_V02_IMPLEMENTATION_RELEASE`. Any scope change invalidates prior approval. `worktree_id` identifies the target worktree.

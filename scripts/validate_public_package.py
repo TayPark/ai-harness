@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -183,8 +184,20 @@ REQUIRED_ROOT_FILES = ("README.md", "LICENSE", ".gitignore")
 MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 USER_PATH = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[^\\\s]+)")
 MERGE_CONFLICT_MARKER = re.compile(r"^(?:<{7} |={7}\r?$|>{7} )", re.MULTILINE)
+KEBAB_CASE_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SDD_SKILL_NAME_RE = re.compile(r"^sdd-[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*$")
+DESCRIPTION_TRIGGER_RE = re.compile(r"\b(?:use\s+(?:when|to|for|on)|trigger|invoke)\b", re.IGNORECASE)
+BINARY_RUBRIC_DRIFT_RE = re.compile(
+    r'(?:"status"\s*:\s*"SCORED"|"weighted_score"|"max_achievable_score"|'
+    r'Rubric Version:\s*1\.0\.0|\b\d+(?:\.\d+)?/100\b|\bscore differences\s*>=|\braw scores\b)'
+)
+BINARY_RUBRIC_DOC_PREFIXES = (
+    "skills/sdlc-stage-rubrics/",
+    "skills/spec-driven-development/02-assessment/",
+)
 TRAVERSAL_IGNORED = {".git", ".venv", ".work"}
 PUBLIC_EXCLUDED_PARTS = {".sdd-local", "assessment-output", "career-management"}
+LINK_EXCLUDED_PARTS = PUBLIC_EXCLUDED_PARTS | {".work", ".venv"}
 CACHE_PARTS = {"__pycache__", ".pytest_cache"}
 NON_PACKAGE_PARTS = TRAVERSAL_IGNORED | PUBLIC_EXCLUDED_PARTS | CACHE_PARTS
 
@@ -222,8 +235,79 @@ def check_frontmatter(path: Path, errors: list[str]) -> None:
     expected_name = path.parent.name
     if data.get("name") != expected_name:
         fail(errors, f"frontmatter name must match folder {expected_name}: {path.relative_to(ROOT)}")
-    if not isinstance(data.get("description"), str) or not data["description"].strip():
+    desc = data.get("description")
+    if not isinstance(desc, str) or not desc.strip():
         fail(errors, f"frontmatter description is missing: {path.relative_to(ROOT)}")
+    elif not DESCRIPTION_TRIGGER_RE.search(desc):
+        fail(errors, f"frontmatter description must include invocation trigger (e.g. 'Use when...'): {path.relative_to(ROOT)}")
+
+
+def check_skill_naming(skill: str, errors: list[str]) -> None:
+    folder_name = PurePosixPath(skill).name
+    if skill.startswith("skills/spec-driven-development/"):
+        if not SDD_SKILL_NAME_RE.match(folder_name):
+            fail(errors, f"SDD skill folder must match sdd-XX-<kebab-case>: {skill}")
+    elif not KEBAB_CASE_RE.match(folder_name):
+        fail(errors, f"skill folder must be kebab-case: {skill}")
+
+
+def _is_import_error_handler(handler: ast.ExceptHandler) -> bool:
+    exc = handler.type
+    if isinstance(exc, ast.Name):
+        return exc.id in {"ImportError", "ModuleNotFoundError"}
+    if isinstance(exc, ast.Tuple):
+        return any(isinstance(elt, ast.Name) and elt.id in {"ImportError", "ModuleNotFoundError"} for elt in exc.elts)
+    return False
+
+
+def _owning_skill_has_requirements(path: Path) -> bool:
+    cur = path.parent
+    while cur != ROOT and cur != cur.parent:
+        if (cur / "SKILL.md").is_file():
+            return (cur / "requirements.txt").is_file()
+        cur = cur.parent
+    return False
+
+
+def check_stdlib_only_imports(path: Path, text: str, errors: list[str]) -> None:
+    rel = path.relative_to(ROOT).as_posix()
+    if not (rel.startswith("scripts/") or rel.startswith("harness/scripts/") or "/scripts/" in rel):
+        return
+    if rel.startswith("skills/") and _owning_skill_has_requirements(path):
+        return
+    try:
+        tree = ast.parse(text, filename=rel)
+    except SyntaxError as exc:
+        fail(errors, f"syntax error in {rel}:{exc.lineno}: {exc.msg}")
+        return
+    siblings = {sibling.stem for sibling in path.parent.glob("*.py")}
+    allowed = sys.stdlib_module_names | {"__future__"} | siblings
+
+    def visit(node: ast.AST, in_optional_import: bool = False) -> None:
+        if isinstance(node, ast.Try):
+            handles_imp = any(_is_import_error_handler(h) for h in node.handlers)
+            for stmt in node.body:
+                visit(stmt, in_optional_import or handles_imp)
+            for handler in node.handlers:
+                for stmt in handler.body:
+                    visit(stmt, in_optional_import)
+            for stmt in node.orelse + node.finalbody:
+                visit(stmt, in_optional_import)
+            return
+        if not in_optional_import:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top not in allowed:
+                        fail(errors, f"non-stdlib import '{top}' without requirements.txt in {rel}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                top = node.module.split(".")[0]
+                if top not in allowed:
+                    fail(errors, f"non-stdlib import '{top}' without requirements.txt in {rel}:{node.lineno}")
+        for child in ast.iter_child_nodes(node):
+            visit(child, in_optional_import)
+
+    visit(tree)
 
 
 def check_links(path: Path, text: str, errors: list[str]) -> None:
@@ -235,12 +319,22 @@ def check_links(path: Path, text: str, errors: list[str]) -> None:
         local = unquote(parsed.path)
         if not local:
             continue
-        if any(part in PUBLIC_EXCLUDED_PARTS for part in PurePosixPath(local).parts):
+        if any(part in LINK_EXCLUDED_PARTS for part in PurePosixPath(local).parts):
             fail(errors, f"public Markdown link targets a local-only path in {path.relative_to(ROOT)}: {target}")
             continue
         resolved = (path.parent / local).resolve()
         if not resolved.exists():
             fail(errors, f"broken Markdown link in {path.relative_to(ROOT)}: {target}")
+
+
+def check_binary_rubric_drift(path: Path, text: str, errors: list[str]) -> None:
+    rel = path.relative_to(ROOT).as_posix()
+    if "/tests/fixtures/" in rel:
+        return
+    if any(rel.startswith(prefix) for prefix in BINARY_RUBRIC_DOC_PREFIXES):
+        match = BINARY_RUBRIC_DRIFT_RE.search(text)
+        if match:
+            fail(errors, f"stale numeric-scoring rubric artifact '{match.group(0)}' in binary-mode doc: {rel}")
 
 
 def main() -> int:
@@ -252,12 +346,16 @@ def main() -> int:
     if (ROOT / "career-management").exists():
         fail(errors, "career-management is local-only and cannot be packaged from this worktree")
 
+    readme_text = (ROOT / "README.md").read_text(encoding="utf-8") if (ROOT / "README.md").is_file() else ""
     for skill in SKILLS:
+        check_skill_naming(skill, errors)
         directory = ROOT / skill
         skill_file = directory / "SKILL.md"
         if not directory.is_dir() or not skill_file.is_file():
             fail(errors, f"missing skill folder or SKILL.md: {skill}")
             continue
+        if f"{skill}/SKILL.md" not in readme_text:
+            fail(errors, f"skill missing from README.md catalog: {skill}")
         check_frontmatter(skill_file, errors)
         metadata = directory / "agents" / "openai.yaml"
         if not metadata.is_file():
@@ -317,8 +415,11 @@ def main() -> int:
                 load_yaml(text)
             except YamlParseError as exc:
                 fail(errors, f"invalid YAML in {relative}: {exc}")
+        if path.suffix == ".py":
+            check_stdlib_only_imports(path, text, errors)
         if path.suffix == ".md":
             check_links(path, text, errors)
+            check_binary_rubric_drift(path, text, errors)
 
     ignore_text = (ROOT / ".gitignore").read_text(encoding="utf-8") if (ROOT / ".gitignore").exists() else ""
     for required_pattern in ("__pycache__/", "*.py[cod]", ".pytest_cache/"):

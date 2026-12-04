@@ -30,26 +30,10 @@ Read [references/banned-patterns.md](references/banned-patterns.md) for bilingua
 4. Keep factual, technical, legal, citation, and format defects separate from slop edits. Flag them without inventing or silently altering facts.
 5. Never write or save a supplied or chat-drafted cover letter to a file; review cover letters in chat only.
 
-## High-Priority Rules (S1: Act on 1 Sighting)
+## Pattern Rules (Deterministic vs. Contextual)
 
-1. Answer first with zero chat residue. Cut throat-clearing (`Certainly!`, `Great question!`, `좋은 질문입니다!`), meta-run-ups (`Let's dive in`, `이 글에서는 ~를 살펴보겠습니다`), and closing platitudes (`I hope this helps!`, `도움이 되셨기를 바랍니다`).
-2. Cut negative parallelisms and staged run-ups. Remove `It's not (just) X; it's Y`, ornamental `Not only X, but also Y`, `At its core`, `Here is the thing`, `단순한 X가 아니라 Y다`, and `단순한 X를 넘어 Y로`. State the claim directly.
-   - Before: `It's not just a latency patch; it's a reliability shift.` -> After: `The patch cuts tail latency by 40%.`
-   - Before: `단순한 속도 개선을 넘어 개발 문화를 바꾼다.` -> After: `속도가 빨라지면 배포 주기도 짧아진다.`
-3. Cut dramatic one-line closers and forced recaps. Remove `Let that sink in.`, `Read that again.`, `That is the real win.`, `In conclusion,`, `결론적으로 말씀드리자면`, `요약하자면`, `~하는 이유다.`, `~해야 할 시점입니다`, and empty counterargument slots (`과제도 남아 있다`, `한계도 분명하다`).
-4. Remove Korean translation-ese (한국어 번역투 제거).
-   - Double and `by`-passives: `~되어지다` / `~지게 된다` / `~로 보여진다` -> `~되다` / `~보이다`. `X에 의해 생성된` -> `X가 만든`.
-   - Preposition and verb calques: reduce `~를 통해` (`~로`, `~해서`), `~에 있어서` (`~에서`), `~와 관련하여` (`~에`), `가지고 있다` (`경쟁력을 가지고 있다` -> `경쟁력이 강하다`), and nominal endings (`~하는 것을 제공합니다` / `~를 도모합니다` / `~를 제고합니다` -> active verbs).
-   - Inanimate subjects: `이 결과는 ~을 보여준다/시사한다` -> `이 결과를 보면 ~이다` or `~ 때문이다`.
-   - Compound particles and unneeded pronouns: unpack `~에서의`, `~으로의`, `~에의`, `~으로부터의` into clauses (keep simple `~의`); drop unneeded `그`, `그녀`, `그것`, `이는`.
-   - Cleft sentences: `중요한/필요한 것은 X이다` and `핵심은/문제는 ~라는 점이다` -> state subject and verb directly.
-5. Ban AI buzzword clichés. Avoid stock markers (`delve`, `tapestry`, `testament`, `pivotal`, `underscore`, `multifaceted`, `foster`, `utilize`, `paramount`, `groundbreaking`, `seamless`, `robust`, `시사합니다`, `지평을 열다`, `잠금 해제`, `논의의 무늬`, `생각을 벼리다`, `진단은 서늘하다`).
-
-## Rhythm, Formatting & Density Rules (S2: Act on Clusters)
-
-1. Break forced triads and symmetrical antitheses. Avoid compulsive 3-adjective lists (`fast, scalable, and robust`) and repeated binary pairings (`기술은 도구이고, 사람은 주체다` -> `기술은 도구다. 사람이 그 도구를 쥔다.`).
-2. Vary sentence length and Korean endings. Mix short sentences with complex ones. Never end 4+ consecutive Korean sentences with the exact same suffix (`~이다.`, `~고 있다.`, `~한 것이다.`). Remove commas right after Korean connective endings (`-고,`, `-며,`, `-지만,`, `-면서,`, `-아서/어서,`).
-3. Restrain formatting. Limit em dashes to at most 1-2 per document. Avoid wrapping every bullet lead in bold, decorative emojis in prose or reports, and automatic `X: Y` colon-subtitle headings.
+- Deterministic S1/S2 tells: Enforced mechanically by `python3 scripts/check_slop.py --strict` (chat openers/closers, negative parallelisms, dramatic one-liners, buzzword clusters, Korean double/by-passives, calques, compound particles, cleft sentences, ending monotony, connective commas, em-dash/bold-bullet/emoji overuse). See [references/banned-patterns.md](references/banned-patterns.md) for rewrite recipes.
+- Contextual tells (judgment required): Replace inanimate Korean subjects (`이 결과는 ~을 보여준다` -> `이 결과를 보면 ~이다`), drop unneeded pronouns (`그`, `그녀`, `그것`, `이는`), break forced 3-adjective triads and symmetrical antitheses (`기술은 도구이고, 사람은 주체다`), vary sentence rhythm, and avoid decorative `X: Y` colon-subtitle headings.
 
 ## Mode 1: Draft Self-Review
 

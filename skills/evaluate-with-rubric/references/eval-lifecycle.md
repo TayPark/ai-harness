@@ -29,17 +29,15 @@ Before letting an LLM judge gate admission:
 
 1. Hand-label at least 100 stratified cases as binary `PASS`/`FAIL`, split into `train`, `dev`, and held-out `test`.
 2. Tune the judge prompt only on `dev`. Certify performance strictly on held-out `test`.
-3. Require critique-before-verdict generation order (`evidence_refs` and `rationale` before `status` and `score` in [PROMPT-v2.md](../PROMPT-v2.md)). Treat JSON key order as a generation nudge, not proof of reasoning order.
+3. Require critique-before-verdict generation order (`evidence_refs` and `rationale` before `status` in [PROMPT-v2.md](../PROMPT-v2.md)). Treat JSON key order as a generation nudge, not proof of reasoning order.
 4. Pin `judge_metadata` (`model_id`, `model_version`, `prompt_sha256`, `rubric_sha256`, `temperature`) uniformly across every certified run record. Invalidate calibration whenever the judge, prompt, rubric, dataset, or decision policy changes.
-5. Declare `--positive-class` explicitly (`FAIL` for defect sensitivity per SDLC Section 7.2, or `PASS` for acceptance recall) and verify whether gate thresholds apply to point estimates or confidence bounds (`point` vs `ci_bound`).
-6. Report confusion matrix, `TPR`, `TNR`, `FPR`, Wilson 95% confidence intervals, binary agreement, Cohen's kappa, and ordinal agreement separately. `--allow-small-sample` permits exploratory reporting only (`EXPLORATORY_ONLY`), never certification.
+5. Pass `--positive-class` explicitly (`FAIL` for defect sensitivity, or `PASS` for acceptance recall); see `scripts/calibrate_judge.py --help` for threshold flags (`point` vs `ci_bound`, Wilson CI, kappa, and `--allow-small-sample` `EXPLORATORY_ONLY`).
 
 ## 5. Multi-Run Reliability, Debiased Pairwise & Statistics (`scripts/compare_runs.py`)
 
-1. **Repeated runs (`pass@k` vs `pass^k`)**: Predefine `n`, `k`, stopping rules, and production-equivalent inference settings. Compute unbiased hypergeometric `pass@k = 1 - comb(n - c, k) / comb(n, k)` and `pass^k = comb(c, k) / comb(n, k)` under IID trials. Flag `temperature == 0` as a notice (valid when production runs at zero temperature, not assumed stochastic). Track missing trials separately from observed failures.
-2. **Pairwise bias control**: Run every A/B comparison in both `(A, B)` and `(B, A)` order. Count only concordant verdicts as wins; keep flips as `POSITION_INCONSISTENT` in both full-cohort and concordant-only denominators. Enforce configurable inconsistency ceilings (default `0.15`) and non-destructive output-budget checks (`--max-chars`). Treat length-delta correlation as a diagnostic signal, not proof of causal bias.
-3. **Statistical rigor**: Use deterministic seeded (`--seed`) case-level or cluster-aware (`cluster_id`) paired bootstrap 95% confidence intervals, exact two-sided McNemar tests for matched binary outcomes, and paired sign-flip permutation tests under exchangeability. Emit `NO_STATISTICAL_WIN` when the CI crosses `0` or `p >= alpha`, and `DESCRIPTIVE_ONLY` when statistical assumptions are unmet.
-4. **First-class efficiency**: Track tokens per request, `p50`/`p95` latency (nearest-rank), and `cost_per_successful_task = total_cost / successful_tasks` (including failed attempts). Emit `null` with status `NO_SUCCESSFUL_TASKS` when zero tasks succeed.
+1. **Repeated runs (`pass@k` vs `pass^k`)**: Predefine `n`, `k`, stopping rules, and production-equivalent inference settings; track missing trials separately from failures (`compare_runs.py` computes unbiased hypergeometric `pass@k`/`pass^k` and flags `temperature == 0`).
+2. **Pairwise bias control**: Run every A/B comparison in both `(A, B)` and `(B, A)` orders and count only concordant wins (`POSITION_INCONSISTENT` flips stay visible); treat length-delta correlation as diagnostic, not causal proof.
+3. **Statistical rigor & efficiency**: Require seeded (`--seed`) paired bootstrap 95% CIs, exact McNemar, or sign-flip tests (`compare_runs.py`) before declaring a win (`NO_STATISTICAL_WIN` / `DESCRIPTIVE_ONLY`); track tokens, `p50`/`p95` latency, and `cost_per_successful_task` including failed attempts.
 
 ## 6. Non-Compensatory CI Gates & Closed-Loop Maintenance
 

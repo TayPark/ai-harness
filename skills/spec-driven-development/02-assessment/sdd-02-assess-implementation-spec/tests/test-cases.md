@@ -1,11 +1,12 @@
 # Verification map
 
-Run `python -m pytest -q` from the skill directory.
+Run `python -m pytest -q` from the skill directory (or `--collect-only` to list all test modules).
 
-- test_validator: valid/invalid schema, required fields, malformed JSON, CLI errors, valid calibration reports, repeated deterministic results.
-- test_scoring: weights, integer bounds, arithmetic, totals, duplicate dimensions and caps.
-- test_acceptance_gates: each mandatory gate, forged readiness, policy configuration, BLOCKED source and source injection strings.
-- test_traceability: missing/dangling/duplicate identifiers, false quotes, absent source, hash and capability/reviewer claims.
-- test_requirement_preservation: unchanged/clarified text, missing requirements, numeric weakening, default promotion, new declared contradiction, hidden decision, authorized removal.
+- `test_validator.py`: schema validity, required fields, malformed JSON, CLI exit codes, calibration reports, and deterministic replay.
+- `test_scoring.py`: binary dimension verdicts (`PASS`/`FAIL`), `boundary_violations`, `summary_counts`, and mandatory policy dimensions.
+- `test_acceptance_gates.py`: mandatory gates, forged `READY` rejection, `BLOCKED` sources, and prompt-injection fixtures.
+- `test_traceability.py`: missing/dangling/duplicate IDs, false quotes, absent source handling, hashes, and reviewer/capability claims.
+- `test_requirement_preservation.py`: requirement preservation classifications across refinement rounds.
+- `test_approval_record.py`, `test_requirement_map_schema.py`, `test_workflow_contracts.py`: approval binding, R->AC->T->V matrix parsing, and workflow/gate state contracts.
 
-Calibration scores are authored examples. Tests assert readiness properties and objective report validity, not universal LLM score constants. Injection tests cover deterministic isolation, not empirical model robustness. Semantic preservation review remains explicitly unverified without a reviewer assertion. Model repeatability is not tested by repeated validator calls.
+Limits: fixtures are authored examples; deterministic validation checks structural/contract validity and isolation, not universal LLM extraction accuracy or empirical prompt-injection immunity.

@@ -38,8 +38,14 @@ def _git_out(repo: Path, args: list[str]) -> str:
 
 
 def _changed_markdown_files(repo: Path, base: str) -> list[str]:
-    out = _git_out(repo, ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD", "--", "*.md"])
-    files = {line.strip() for line in out.splitlines() if line.strip()}
+    files: set[str] = set()
+    for diff_args in (
+        ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD", "--", "*.md"],
+        ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", "--", "*.md"],
+    ):
+        res = subprocess.run(["git", "-C", str(repo), *diff_args], check=False, text=True, capture_output=True)
+        if res.returncode == 0:
+            files.update(line.strip() for line in res.stdout.splitlines() if line.strip())
     for always in ("CONTRIBUTING.md", "AGENTS.md"):
         if (repo / always).is_file():
             files.add(always)
@@ -145,11 +151,17 @@ def deploy_and_sync(
     delete_branch: bool = False,
     skip_sync: bool = False,
     skip_gates: bool = False,
+    verify_only: bool = False,
     home: Path | None = None,
 ) -> int:
     repo = repo.resolve()
     resolved_home = (home or Path.home()).expanduser().resolve()
     resolved_base = base or f"{remote}/{target_branch}"
+
+    if verify_only:
+        run_verification_gates(repo, resolved_base, allow_gate_edit=allow_gate_edit)
+        print("PASS: all repository verification gates passed")
+        return 0
 
     current_branch = _git_out(repo, ["rev-parse", "--abbrev-ref", "HEAD"])
     if current_branch in ("HEAD", target_branch, "master"):
@@ -216,6 +228,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="History integration strategy onto target branch (default: rebase).",
     )
     parser.add_argument(
+        "--verify-only",
+        action="store_true",
+        help="Run all repository verification gates only (works on any branch or dirty worktree).",
+    )
+    parser.add_argument(
         "--execute",
         action="store_true",
         help="Actually run git rebase/squash, push, and host sync (default: dry-run after gates).",
@@ -254,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_gate_edit=args.allow_gate_edit,
             delete_branch=args.delete_branch,
             skip_sync=args.skip_sync,
+            verify_only=args.verify_only,
             home=Path(args.home),
         )
     except subprocess.CalledProcessError as exc:

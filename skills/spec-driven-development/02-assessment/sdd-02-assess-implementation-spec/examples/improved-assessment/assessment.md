@@ -1,22 +1,34 @@
-# Assessment: Ledger CSV sum CLI v2
+# Specification Assessment Report — `ledger-csv-sum-v2`
 
-- Score: **95/100**
-- Status: **READY**
-- Compared with archived v1 assessment: 67/100, NEEDS_REVISION (+28).
+Rendered summary of [assessment.json](assessment.json) (`rubric_version: 2.0.0`, binary evaluation mode).
 
-| Dimension | Score | Weighted |
-|---|---:|---:|
-| clarity | 5/5 | 10.0 |
-| completeness | 5/5 | 10.0 |
-| decomposition | 5/5 | 10.0 |
-| interface_contracts | 4/5 | 12.0 |
-| implementability | 5/5 | 10.0 |
-| testability | 5/5 | 15.0 |
-| reproducibility | 5/5 | 10.0 |
-| reliability | 4/5 | 4.0 |
-| observability | 4/5 | 4.0 |
-| agent_executability | 5/5 | 10.0 |
+- Source: [source.md](source.md) (`sha256: a086869c75a18cf387af2582b6ac8e31f5a89bde172878cb8fdf276ef6560dda`)
+- Mode: `ASSESS`
+- Summary Counts: `passed_count: 9`, `failed_blocking_count: 1`, `failed_advisory_count: 0`
+- Final Verdict: `NEEDS_REVISION` (blocked on `interface_contracts`)
 
-All mandatory gates pass. Remaining low findings concern machine-readable API schemas, interrupted-read recovery, and audit retention. These findings do not block readiness under the configured gates. The release image digest remains an explicit release-owner decision.
+## Binary Dimension Verdicts
 
-- Gate: `SPECIFICATION_ASSESSMENT`; input SHA-256: `a086869c75a18cf387af2582b6ac8e31f5a89bde172878cb8fdf276ef6560dda`; report SHA-256: `3a99ccb9a1fab90f795f88e0d53081b4827f627b916cd947f9e419cdae92c4a9`; method: `stdlib-json-v1-no-report_hash`.
+| Dimension | Severity | Verdict |
+| --- | --- | --- |
+| `clarity` | `BLOCKING` | `PASS` |
+| `completeness` | `BLOCKING` | `PASS` |
+| `decomposition` | `BLOCKING` | `PASS` |
+| `interface_contracts` | `BLOCKING` | `FAIL` |
+| `implementability` | `BLOCKING` | `PASS` |
+| `testability` | `BLOCKING` | `PASS` |
+| `reproducibility` | `BLOCKING` | `PASS` |
+| `reliability` | `ADVISORY` | `PASS` |
+| `observability` | `ADVISORY` | `PASS` |
+| `agent_executability` | `BLOCKING` | `PASS` |
+
+## Acceptance Gates
+
+- `all_blocking_dimensions`: `false`
+- `interface_contracts`: `false`
+- `testability`: `true`
+- `reproducibility`: `true`
+- `critical_blockers`: `true`
+- `component_readiness`: `true`
+
+Inspect [assessment.json](assessment.json) for full requirement provenance, component contracts, `boundary_violations`, and findings.

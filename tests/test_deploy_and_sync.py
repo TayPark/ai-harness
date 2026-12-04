@@ -120,3 +120,17 @@ def test_execute_squash_creates_single_commit_and_pushes(tmp_path: Path) -> None
     subjects = _git(work, "log", "--format=%s", "-n", "2").splitlines()
     assert subjects == ["feat: squashed release", "init"]
     assert _git(work, "branch", "--list", "feat/squash-test") == ""
+
+
+def test_verify_only_runs_on_main_with_dirty_worktree(tmp_path: Path, monkeypatch) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    (work / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
+    called: list[tuple[Path, str, bool]] = []
+
+    def fake_gates(repo: Path, base: str, *, allow_gate_edit: bool = False) -> None:
+        called.append((repo, base, allow_gate_edit))
+
+    monkeypatch.setattr(deploy_mod, "run_verification_gates", fake_gates)
+    rc = deploy_mod.deploy_and_sync(work, verify_only=True, allow_gate_edit=True)
+    assert rc == 0
+    assert called == [(work.resolve(), "origin/main", True)]

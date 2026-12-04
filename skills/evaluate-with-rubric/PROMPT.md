@@ -52,6 +52,15 @@
       "rationale": "<brief evidence-based reason>"
     }
   ],
+  "alignment_slices": [
+    {
+      "slice_id": "01",
+      "stage_refs": ["REQ-01", "PLAN-01", "IMPL-01", "VER-01"],
+      "status": "PASS",
+      "evidence_refs": ["E0001"],
+      "rationale": "<omit alignment_slices if target has no numbered stage refs>"
+    }
+  ],
   "summary": {
     "passed_count": 0,
     "failed_blocking_count": 0,

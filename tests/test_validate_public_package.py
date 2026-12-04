@@ -99,11 +99,47 @@ class ValidatorFixtureTests(unittest.TestCase):
             self.assertIn("unresolved merge conflict marker found", errors)
 
     def test_broken_and_local_only_links_fail(self) -> None:
-        self.write("skills/demo/links.md", "[gone](missing.md) and [private](../../.sdd-local/x.md)\n")
+        self.write("skills/demo/links.md", "[gone](missing.md) and [private](../../.sdd-local/x.md) and [w](../../.work/a.md)\n")
         code, errors = self.run_main()
         self.assertEqual(1, code)
         self.assertIn("broken Markdown link", errors)
         self.assertIn("local-only path", errors)
+
+    def test_skill_naming_trigger_and_readme_catalog_sync(self) -> None:
+        self.write("README.md", "# Demo\n\nNo skill links here.\n")
+        code, errors = self.run_main()
+        self.assertEqual(1, code)
+        self.assertIn("skill missing from README.md catalog", errors)
+
+        self.write("README.md", "# Demo\n\nSee [demo](skills/demo/SKILL.md).\n")
+        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: Handles demo tasks only.\n---\n\n# Demo\n")
+        code, errors = self.run_main()
+        self.assertEqual(1, code)
+        self.assertIn("must include invocation trigger", errors)
+
+        vpp.SKILLS = ("skills/Bad_Name",)
+        self.add_skill("Bad_Name")
+        self.write("README.md", "# Demo\n\nSee [bad](skills/Bad_Name/SKILL.md).\n")
+        code, errors = self.run_main()
+        self.assertEqual(1, code)
+        self.assertIn("skill folder must be kebab-case", errors)
+
+    def test_stdlib_only_import_check(self) -> None:
+        self.write("skills/demo/scripts/helper.py", "import json\nimport totally_fake_third_party_pkg\n")
+        code, errors = self.run_main()
+        self.assertEqual(1, code)
+        self.assertIn("non-stdlib import 'totally_fake_third_party_pkg'", errors)
+
+        # Adding skill-scoped requirements.txt permits third-party imports
+        self.write("skills/demo/requirements.txt", "totally_fake_third_party_pkg==1.0.0\n")
+        code, errors = self.run_main()
+        self.assertEqual(0, code, errors)
+
+    def test_binary_rubric_drift_check_rejects_stale_numeric_scores(self) -> None:
+        self.write("skills/sdlc-stage-rubrics/references/doc.md", 'Example: "status": "SCORED" with 95/100\n')
+        code, errors = self.run_main()
+        self.assertEqual(1, code)
+        self.assertIn("stale numeric-scoring rubric artifact", errors)
 
     def test_manifest_drift_fails(self) -> None:
         self.write(f"{ASSESSOR}/extra.txt", "unlisted\n")

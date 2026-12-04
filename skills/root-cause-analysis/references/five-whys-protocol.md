@@ -27,14 +27,7 @@ Symptom: Downstream analytics and agent answers showed stale inventory for 6 hou
 
 Both branches (`W3a` silent exception swallowing and `W2b` missing freshness/volume alert) are verified root causes requiring separate fixes.
 
-## 3. Anti-Patterns to Reject
-
-- Symptom-level patching: fixing `W1` (restarting the job or tweaking one prompt sentence) without addressing `W3a` and `W2b`.
-- Unverified speculation chains: writing five plausible-sounding "whys" without checking a single file, log, or query. Mark unverified links `HYPOTHESIS` and stop the branch until checked.
-- Human-blame termination: ending at "developer missed the edge case" instead of identifying the missing schema contract, automated check, or review gate.
-- Single-cause tunnel vision: forcing a linear 5-step chain when both a code defect and an observability gap contributed.
-
-## 4. Countermeasure Verification Checklist
+## 3. Countermeasure Verification Checklist
 
 Before closing a root-cause report, confirm:
 
