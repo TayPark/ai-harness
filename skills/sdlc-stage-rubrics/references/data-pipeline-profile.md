@@ -1,6 +1,6 @@
 # Data Pipeline, CDC & Lakehouse Profile (`D1`–`D4`)
 
-Apply this conditional profile alongside [sdlc-rubrics-v2.md](sdlc-rubrics-v2.md) whenever the evaluated system ingests, transforms, reconciles, or serves batch, streaming, or CDC data pipelines (including analytics lakehouses, operational data syncs, and ontology/AI context feeds). Exclude these controls for pure stateless software with no persistent data pipeline.
+Apply alongside [sdlc-rubrics-v2.md](sdlc-rubrics-v2.md) when the system ingests, transforms, reconciles, or serves batch, streaming, or CDC data; skip stateless software.
 
 ## Stage Mapping (`D1`–`D4`)
 
@@ -13,7 +13,7 @@ Apply this conditional profile alongside [sdlc-rubrics-v2.md](sdlc-rubrics-v2.md
 
 ## Mandatory Pipeline Controls & Verification Checks (`D2`–`D3`)
 
-Select applicable pipeline checks in Requirement and record justified exclusions in `exceptions[]`:
+Select applicable checks in Requirement; record exclusions in `exceptions[]`:
 
 1. **Source-to-Target Reconciliation (`V3`)**:
    - Compare source and target across row count, distinct primary keys, null rates on mandatory columns, and numeric control totals (for example, sum of amounts or quantities) within declared tolerance.
@@ -22,7 +22,7 @@ Select applicable pipeline checks in Requirement and record justified exclusions
 3. **Schema-Drift & Malformed-Payload Handling (`I3`, `V3`)**:
    - Inject missing columns, renamed fields, type widening/narrowing, and malformed rows; verify the pipeline either quarantines records into a DLQ or fails closed with an actionable alert rather than silently emitting empty or corrupted outputs.
 4. **Lineage & Downstream Impact Traceability (`I2`, `O3`)**:
-   - Map each output table, feature, or ontology object back to upstream sources and transforms so operators can trace blast radius when an upstream schema or sync breaks.
+   - Map every output table or feature to upstream sources and transforms so blast radius is traceable.
 
 ## Non-Waivable Data Hard-Fails
 

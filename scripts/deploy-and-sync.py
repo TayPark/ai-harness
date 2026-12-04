@@ -42,14 +42,13 @@ def _changed_markdown_files(repo: Path, base: str) -> list[str]:
     for diff_args in (
         ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD", "--", "*.md"],
         ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", "--", "*.md"],
+        ["-c", "core.quotePath=false", "diff", "--cached", "--name-only", "--diff-filter=AM", "--", "*.md"],
     ):
         res = subprocess.run(["git", "-C", str(repo), *diff_args], check=False, text=True, capture_output=True)
         if res.returncode == 0:
             files.update(line.strip() for line in res.stdout.splitlines() if line.strip())
-    for always in ("CONTRIBUTING.md", "AGENTS.md"):
-        if (repo / always).is_file():
-            files.add(always)
-    return sorted(files)
+    files.add("AGENTS.md")
+    return sorted(f for f in files if (repo / f).is_file())
 
 
 def run_verification_gates(repo: Path, base: str, *, allow_gate_edit: bool = False) -> None:

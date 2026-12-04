@@ -36,4 +36,4 @@ Pick the lowest-coordination pattern that solves the task (skip graphs when a si
 
 - Split read-only exploration (`ro`) from mutating execution (`rw`); isolate multi-turn verification (`verify`, `>=4` turns) only when needed (keep `<4`-turn reviews in `ro`).
 - KV caches never share across distinct model IDs; batch same-model fan-out waves together within provider TTL after HITL Plan Gate approval.
-- Set `cache_cohort: "none"` for 1-turn calls; skip `freeze-prefix` under `1,024` tokens or single-worker tasks.
+- Skip `freeze-prefix` under `1,024` tokens or single-worker tasks.

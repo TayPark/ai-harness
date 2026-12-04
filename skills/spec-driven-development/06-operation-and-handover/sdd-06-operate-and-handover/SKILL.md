@@ -5,23 +5,19 @@ description: Run post-launch operational stabilization, 5 Whys incident closure,
 
 # Post-Launch Operation & Handover
 
-Stabilize a deployed release against operational targets (`O1`–`O7` in `sdlc-stage-rubrics`), close incidents through evidence-bound 5 Whys feedback loops, and transfer ongoing ownership to an internal operations team or external client organization without platform decay.
+Stabilize a deployed release against `O1`-`O7`, close incidents via evidence-bound 5 Whys, and hand ownership to an operations team or client organization.
 
 ## Authority and Boundaries
 
 - Post-deployment only: run this skill after `sdd-05-assess-release-readiness` returns `PASS` and deployment completes. Do not use it as a substitute for pre-publication release checks.
-- Loose coupling with `sdd-02` schemas: this stage consumes the frozen candidate digest and `sdd-05` release report as read-only inputs and writes a standalone operation and handover record; it does not modify `sdd-02` workflow-record JSON schemas.
+- Consume the frozen candidate digest and `sdd-05` release report read-only; write a standalone record and do not modify `sdd-02` schemas.
 - No silent ownership transfer: never declare handover complete while critical roles remain `unassigned`, alerts are unrouted, or receiving owners have not executed a live or simulated recovery drill.
 
 ## 1. Post-Launch Observation & Stabilization (`O1`–`O7`)
 
 1. Bind the record to the deployed candidate digest, deployment timestamp, risk tier (`T1`/`T2`/`T3`), and active domain profiles (`core`, `data-cdc`, `systems-integration`, `ai-agent`).
 2. Track the required observation window (`max(min_time_window, min_representative_cycles)`). While elapsed exposure is incomplete and baseline controls (`O2`–`O5`) pass, keep status as `PENDING_OBSERVATION`.
-3. Verify live operational signals:
-   - Core (`O1`–`O6`): SLO/error-budget burn, alert delivery latency, config-drift detection, backup/rollback health, vulnerability SLA, and capacity/cost headroom.
-   - Data (`D4`, if applicable): freshness, volume anomalies, CDC lag, and DLQ/checkpoint recovery readiness.
-   - Systems Integration (`S4`, if applicable): connector health, credential/certificate expiry alerts, and external dependency fallback behavior.
-   - AI / Agent (`A4`, if applicable): async online quality sampling, per-category drift alerts, `cost_per_successful_task`, and `p50`/`p95` latency.
+3. Verify live signals per `sdlc-stage-rubrics` `O1`-`O6` plus applicable profile signals: `D4` freshness, volume anomalies, CDC lag, DLQ/checkpoint recovery; `S4` connector health, credential/certificate expiry alerts, dependency fallback; `A4` online quality sampling, per-category drift alerts, `cost_per_successful_task`, `p50`/`p95` latency.
 
 ## 2. Incident Closure & 5 Whys Feedback Loop (`O7`)
 
@@ -35,14 +31,12 @@ For every Sev-1/Sev-2 incident, SLO freeze, or recurring operational failure dur
 
 ## 3. Structured Team or Client Handover
 
-Assign explicit, named owners across four operational responsibilities (one team may hold multiple roles in smaller internal services; record `unassigned` if missing and block roll-off):
+Assign four named owners: Data/Pipeline, Application/Domain, Platform/Security, Business/Service (one team may hold several roles; record `unassigned` if missing and block roll-off). Each owner needs the handover evidence listed here:
 
-| Operational Role | Core Ownership Scope | Required Handover Evidence |
-| --- | --- | --- |
-| **Data / Pipeline Owner** | Source connectors, sync health, transforms, schema drift, backfill | Clean data lineage map, reconciliation queries, DLQ/backfill runbook |
-| **Application / Domain Owner** | Business logic, domain/ontology objects and actions, agent workflows | Architecture and domain/ontology docs, eval suite execution guide |
-| **Platform / Security Admin** | RBAC, SSO, data markings, secret rotation, audit logs, quotas | Verified access matrix, secret-rotation schedule, security audit sign-off |
-| **Business / Service Owner** | Budget, SLA/exception approval, future use-case prioritization | Agreed SLO/cost thresholds, escalation path, backlog ownership |
+- Data/Pipeline: clean data lineage map, reconciliation queries, DLQ/backfill runbook.
+- Application/Domain: architecture and domain docs, eval suite execution guide.
+- Platform/Security: verified access matrix, secret-rotation schedule, security audit sign-off.
+- Business/Service: agreed SLO/cost thresholds, escalation path, backlog ownership.
 
 ### Shadowing → Reverse-Shadowing Protocol
 

@@ -1,6 +1,6 @@
 # Cover-letter AI-slop binary rubric
 
-Evaluate only observable slop patterns in supplied or chat-drafted letter text by numbered paragraph (`SEC-01`, `SEC-02`, ...). Do not evaluate fit, motivation quality, factual completeness, company research, or missing company facts. Flag factual or format defects separately without changing them. All patterns below are `BLOCKING` binary gates (`PASS` / `FAIL`).
+Evaluate only observable slop patterns in supplied or chat-drafted letter text by numbered paragraph (`SEC-01`, `SEC-02`, ...). Do not evaluate fit, motivation quality, factual completeness, company research, or missing company facts. Flag factual or format defects separately without changing them.
 
 | Pattern | Severity | `pass_boundary` | `fail_boundary` | `edge_cases` |
 | --- | --- | --- | --- | --- |
@@ -13,9 +13,3 @@ Evaluate only observable slop patterns in supplied or chat-drafted letter text b
 Record the exact paragraph ID (`SEC-nn`), text location, and visible slop span **before** assigning `PASS` or `FAIL` (critique-before-verdict). Run `scripts/check_slop.py --strict` first. If company or role facts were not supplied, do not invent them and do not fail the slop gate for their absence.
 
 Keep all letter text in chat. Never create, edit, or save a cover-letter file.
-
-## Research basis
-
-[University of Michigan Career Center's cover-letter resources](https://careercenter.umich.edu/content/cover-letter-resources/) informs the general context of role-specific letters. Its broader content-quality criteria are not evaluated as slop here.
-
-The broader approach evaluates observable text features rather than inferring authorship from prose style. See [Findings of ACL 2025, paper 1303](https://aclanthology.org/2025.findings-acl.1303/) and [EMNLP 2026, paper 1725](https://aclanthology.org/2026.emnlp-main.1725/).

@@ -852,7 +852,7 @@ class HarnessLifecycleTests(unittest.TestCase):
                 "args": {
                     "CommandLine": "curl -H 'Authorization: Bearer secret_tok_12345' https://api.example.com",
                     "api_key": "sk-1234567890abcdef1234",
-                    "note": "API_KEY=topsecretvalue AKIA1234567890ABCDEF",
+                    "note": "API_KEY=topsecretvalue AKIA1234567890ABCDEF",  # pragma: allowlist secret
                 },
             },
             "error": "failed with sk-abcdef1234567890",
@@ -892,7 +892,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         self.assertEqual(rec1["args"]["api_key"], "[REDACTED]")
         self.assertNotIn("secret_tok_12345", rec1["args"]["CommandLine"])
         self.assertNotIn("topsecretvalue", rec1["args"]["note"])
-        self.assertNotIn("AKIA1234567890ABCDEF", rec1["args"]["note"])
+        self.assertNotIn("AKIA1234567890ABCDEF", rec1["args"]["note"])  # pragma: allowlist secret
         self.assertNotIn("sk-abcdef1234567890", rec1["error"])
 
         rec2 = json.loads(lines[1])

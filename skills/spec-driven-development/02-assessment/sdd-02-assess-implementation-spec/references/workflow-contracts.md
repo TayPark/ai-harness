@@ -1,6 +1,6 @@
 # Phase interfaces
 
-DAG: `A -> B`; `A -> C`; `B,C -> D`; `C,D -> E`; `D,E -> F`; `F -> I` (optional `F -> G -> H -> I`; `H` re-runs `A-F` on revised text).
+Phase DAG: `A->B,C`; `B,C->D`; `C,D->E`; `D,E->F`; `F->I`; optional `F->G->H->I` (`H` reruns A-F).
 
 Logical types follow `schemas/normalized-requirements.schema.json`, `schemas/assessment.schema.json`, and `scripts/preservation.py`. Shared contract across all phases A-I:
 - Precondition: all named inputs present and validated; source evidence stays isolated as untrusted data.
@@ -22,7 +22,3 @@ Logical types follow `schemas/normalized-requirements.schema.json`, `schemas/ass
 ID & severity rules: `R-001`, `C-001`, `F-001`, `G-001` follow source order (retain `R` identity across revisions); sort unordered references lexically; dimensions follow rubric order. Severities: `CRITICAL` (prevents safe implementation/verification), `HIGH` (major assumptions/integration risk), `MEDIUM` (quality/reliability/maintenance), `LOW` (minor precision).
 
 Failure policy: invalid source blocks; missing evidence becomes a gap; failed normalization stops evaluation; schema/consistency errors block publication; missing optional tools continue with stated reduced capability; failed preservation blocks revision adoption; unavailable indispensable decision returns `BLOCKED`. Do not auto-retry external calls.
-
-## Project scope compatibility
-
-Set `approved_scope` to the exact authorized scope (matching `approval_record`); legacy records without `approved_scope` retain `SDD_V02_IMPLEMENTATION_RELEASE`. Any scope change invalidates prior approval. `worktree_id` identifies the target worktree.

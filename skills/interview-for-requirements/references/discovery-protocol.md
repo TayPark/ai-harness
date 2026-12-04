@@ -1,10 +1,8 @@
 # Discovery Protocol (Frontier Ordering & Hidden-Context Probes)
 
-Load before Round 1 when the request involves branching decisions, multiple stakeholders, or an existing system with hidden constraints. Read-only pre-probe, question/round caps, and reversibility framing live in `../SKILL.md`.
-
 ## 1. Conditional Frontier Ordering
 
-Ask only questions whose prerequisites are settled; defer dependent follow-ups to the next round:
+Order questions as follows; defer dependent follow-ups to the next round:
 
 1. **Goal & Success**: What problem is solved, for whom, and how is Slice 1 verified?
 2. **Scope & Boundary**: What belongs in Slice 1 vs. Later Slices vs. Non-Goals?

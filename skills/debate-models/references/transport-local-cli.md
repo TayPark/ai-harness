@@ -1,6 +1,6 @@
-# Local CLI & Subagent Transport Adapter (`codex`, `gemini`, Isolated Subagents)
+# Transport Reference: Local CLI (`local-pair` / `hybrid-pair`)
 
-Use this transport when local API or CLI token budget is ample, when non-interactive automation is preferred, or when browser access via Aside is unavailable or unnecessary.
+Use local CLIs when token budget is ample, non-interactive automation is preferred, or Aside is unavailable.
 
 ## Supported Local Backends
 
@@ -20,11 +20,9 @@ Use this transport when local API or CLI token budget is ample, when non-interac
 4. Multi-round state in `debate` mode:
    - Either resume the same CLI session/thread per peer across Rounds 1-3, or pass a self-contained canonical packet (Round 1 summary + canonical claim log + fenced peer rebuttal) on each fresh invocation. Record which session strategy was used in debate metadata.
 5. Output capture and budgeting:
-   - Capture stdout, stderr, and exit code cleanly.
    - Keep `debate` Round 1 outputs bounded (`<1,800` words) and `evaluate` outputs strictly raw JSON (strip nothing silently; fail validation if malformed).
    - Enforce a bounded timeout per call; on timeout or non-zero exit, capture partial output and stderr. Allow at most 1 bounded transport retry per round per model. If still blocked, report the exact failure (or `BLOCKED_PARTIAL` in `debate` mode).
 
 ## Limits
 
-- Running local CLIs consumes the user's configured CLI/API quota or billing. Do not infer or guarantee cost outcomes.
-- Cross-family diversity in `debate` mode requires two distinct model families (for example `codex` + `gemini`). If only one family is available locally, inform the user before proceeding or pair one local CLI with one `web-aside` peer.
+- Cross-family diversity in `debate` mode requires two distinct model families (for example `codex` + `gemini`). If only one family is available locally, inform the user before proceeding or pair one local CLI with one `web-pair` peer.

@@ -1,6 +1,6 @@
 # Resume AI-slop binary rubric
 
-Evaluate only observable slop patterns in the supplied resume text by numbered section (`SEC-01`, `SEC-02`, ...). Do not evaluate factual accuracy, evidence sufficiency, contribution completeness, technical quality, JD fit, or missing content. Flag defects in those areas separately without changing them. All patterns below are `BLOCKING` binary gates (`PASS` / `FAIL`).
+Evaluate only observable slop patterns in the supplied resume text by numbered section (`SEC-01`, `SEC-02`, ...). Do not evaluate factual accuracy, evidence sufficiency, contribution completeness, technical quality, JD fit, or missing content. Flag defects in those areas separately without changing them.
 
 | Pattern | Severity | `pass_boundary` | `fail_boundary` | `edge_cases` |
 | --- | --- | --- | --- | --- |
@@ -12,9 +12,3 @@ Evaluate only observable slop patterns in the supplied resume text by numbered s
 | Formulaic phrasing and inflated self-praise | `BLOCKING` | Zero stock constructions, grand claims, or unnatural self-praise appear. | 1 or more stock AI constructions or inflated self-praise spans appear. | Plain factual award or promotion title -> `PASS`. |
 
 Record the exact section ID (`SEC-nn`), text location, and visible slop span **before** assigning `PASS` or `FAIL` (critique-before-verdict). Run `scripts/check_slop.py --strict` first. A missing metric, action, result, skill, or qualification is not slop and does not cause `FAIL`.
-
-## Research basis
-
-The broader approach evaluates observable text features rather than inferring authorship from prose style. See [Findings of ACL 2025, paper 1303](https://aclanthology.org/2025.findings-acl.1303/) and [EMNLP 2026, paper 1725](https://aclanthology.org/2026.emnlp-main.1725/).
-
-[Yale Office of Career Strategy's resume-bullet guidance](https://ocs.yale.edu/resources/writing-impactful-resume-bullets/) informs the general resume context. Its broader content quality criteria are not evaluated as slop here.

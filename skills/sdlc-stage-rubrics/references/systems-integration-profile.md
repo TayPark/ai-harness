@@ -1,6 +1,6 @@
 # Systems Integration, Domain Modeling & Enterprise Environment Profile (`S1`–`S4`)
 
-Apply this conditional profile alongside [sdlc-rubrics-v2.md](sdlc-rubrics-v2.md) whenever the evaluated system integrates with external or legacy enterprise systems (ERP, CRM, RDB, SaaS APIs, or UI-only legacy apps), models a shared domain or ontology layer, or deploys into constrained customer/enterprise environments (VPC, air-gapped, or strict RBAC). Applies equally to internal SWE integrations and forward-deployed (FDE/SI) engagements.
+Apply alongside [sdlc-rubrics-v2.md](sdlc-rubrics-v2.md) for external or legacy integrations, shared domain/ontology layers, or constrained customer environments (VPC, air-gapped, strict RBAC).
 
 ## Stage Mapping (`S1`–`S4`)
 

@@ -1,6 +1,6 @@
 # Transport Reference: Aside Web (`web-pair` / `hybrid-pair`)
 
-Use this reference when at least one peer in `debate-models` runs on Web ChatGPT or Web Gemini via Aside CLI. Follow the canonical browser setup, model-selection, Quill-safe input, and bounded polling procedures in [ask-to-chatgpt](../../ask-to-chatgpt/SKILL.md) and [ask-to-gemini](../../ask-to-gemini/SKILL.md) rather than duplicating them here.
+For Web peers, follow browser setup, model selection, Quill-safe input, and polling from [ask-to-chatgpt](../../ask-to-chatgpt/SKILL.md) and [ask-to-gemini](../../ask-to-gemini/SKILL.md); do not duplicate.
 
 Do not promise or infer lower cost, free usage, or quota outcomes from using Aside Web.
 

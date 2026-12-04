@@ -33,14 +33,4 @@ Share KV prefixes across same-model fan-out by keeping Layers 1-3 byte-identical
 3. **Layer 3**: Frozen append-only `shared_prefix_ref` via `harness.py freeze-prefix` (re-freeze as new version instead of mutating in place).
 4. **Layer 4**: Late-bound role instructions, task objective, and volatile diffs/logs after the cache breakpoint.
 
-Set `cache_cohort: "none"` for 1-turn calls. Never fabricate `cache_metrics`; normalize `input_tokens` to total prompt input (`uncached + cached_read + cache_write`). Direct API mapping (custom runners only):
-- Anthropic: `cache_control: {"type": "ephemeral"}` at Layer 3 end; `input_tokens = uncached + cache_read_input_tokens + cache_creation_input_tokens`.
-- OpenAI: deterministic `prompt_cache_key` (`<run_id>-<cohort>`); `input_tokens = usage.prompt_tokens`, `cached_read_tokens = cached_tokens`.
-- Gemini: explicit `cachedContent` or implicit prefix; `input_tokens = prompt_token_count`, `cached_read_tokens = cached_content_token_count`.
-
-## CLI Enforcement Quick Reference
-
-- `harness.py freeze-prefix --output <path> --input <f1> [...]`
-- `harness.py validate-packet <file> [--implementer-packet <return.json>] [--state-file <path>]`
-- `harness.py check-scope <task_request.json> --repo <dir>`
-- `harness.py update-state --run-id <id> [--strike|--reset-strikes]`
+Set `cache_cohort: "none"` for 1-turn calls. Never fabricate `cache_metrics`; normalize `input_tokens` to total prompt input (`uncached + cached_read + cache_write`). OpenAI `prompt_tokens` already includes cached tokens; Anthropic `input_tokens` excludes cache reads and writes.

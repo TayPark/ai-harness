@@ -134,3 +134,14 @@ def test_verify_only_runs_on_main_with_dirty_worktree(tmp_path: Path, monkeypatc
     rc = deploy_mod.deploy_and_sync(work, verify_only=True, allow_gate_edit=True)
     assert rc == 0
     assert called == [(work.resolve(), "origin/main", True)]
+
+
+def test_changed_markdown_skips_files_deleted_in_worktree(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feature")
+    (work / "GONE.md").write_text("# gone\n", encoding="utf-8")
+    (work / "KEEP.md").write_text("# keep\n", encoding="utf-8")
+    _git(work, "add", "GONE.md", "KEEP.md")
+    _git(work, "commit", "-m", "add docs")
+    (work / "GONE.md").unlink()
+    assert deploy_mod._changed_markdown_files(work, "origin/main") == ["KEEP.md"]

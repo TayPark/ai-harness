@@ -1,7 +1,5 @@
 # Requirements Review Brief Template (3-Layer UX + SDD Contract)
 
-Use this template when drafting the final Requirements Brief in `interview-for-requirements` (provenance and slicing rules live in `../SKILL.md`; include Mermaid in Layer 2 only for branching/stateful flows).
-
 ## Template
 
 ```markdown

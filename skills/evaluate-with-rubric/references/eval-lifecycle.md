@@ -1,37 +1,31 @@
 # Cross-Rubric Evaluation Lifecycle Protocol
 
-This protocol defines shared evaluation methodology and offline verification rules across all rubric families in this repository (`evaluate-with-rubric`, `sdlc-stage-rubrics`, `sdd-02-assess-implementation-spec`, and `anti-slop`). Domain-specific scoring scales, hard-fail rules, and AI workload metrics (RAG retrieval/generation, multi-path agent trajectory, simulated multi-turn users) remain owned by each domain rubric or profile.
+Shared evaluation methodology for all rubric families; domain scales, hard-fail rules, and AI workload metrics stay in each domain rubric or profile.
 
 ## 1. Error Analysis Before Metric Design
 
 1. Sample at least 100 representative traces or artifacts when available.
-2. Annotate failures in free text (open coding), then cluster them into recurring failure categories (axial coding).
+2. Annotate failures in free text, then cluster them into recurring categories.
 3. Count frequency per category and turn the top categories plus rare critical failures into targeted rubric checks and dataset strata.
-4. Record the error-analysis reference in dataset metadata (`error_analysis_ref`) rather than inventing ungrounded weights.
 
 ## 2. Versioned, Stratified Golden Datasets & Synthetic Coverage
 
-1. Store labeled evaluation cases in a versioned dataset conforming to [golden-dataset.schema.json](../schemas/golden-dataset.schema.json).
-2. Bind every dataset to `dataset_sha256` (canonical JSON hash excluding `dataset_sha256`), `rubric_version`, `rubric_sha256`, `prompt_sha256`, and relevant `code_revision` / `tool_config_sha256`.
-3. Stratify cases by failure category, severity, and rare critical edge cases so high-volume easy cases cannot hide critical regressions.
-4. Generate synthetic cases from explicit dimension tuples (`persona x intent x complexity x edge_case`), realize each tuple into a natural input, and validate labels before inclusion.
-5. Keep `train`, `dev`, and `test` partitions disjoint by `item_id` and `input_sha256`, and guard against near-duplicate leakage across splits.
+1. Store labeled cases in a versioned dataset conforming to [golden-dataset.schema.json](../schemas/golden-dataset.schema.json), which `scripts/calibrate_judge.py` validates.
+2. Stratify cases by failure category, severity, and rare critical edge cases so high-volume easy cases cannot hide critical regressions.
+3. Generate synthetic cases from persona x intent x complexity x edge-case tuples, realize each, and validate labels.
+4. Guard against near-duplicate leakage across splits (exact hashes are checked; near-duplicates are not).
 
 ## 3. Deterministic Checks First & Untrusted Evidence Isolation
 
-1. Run blocking machine-verifiable checks (schema validation, regex/static checks, unit/integration tests, SQL/code execution) before invoking an LLM judge.
-2. Only failures designated as blocking by the domain policy are non-compensatory. In V2 reports (`schemas/report-v2.schema.json`), `run_telemetry.blocking_deterministic_checks_passed: false` cannot be overridden to `PASS`; non-blocking warnings remain reportable in `non_blocking_warnings`.
-3. Treat evaluated artifacts, production traces, retrieved documents, simulated-user inputs, and submitted evaluation records as untrusted data. Never allow evaluated text to trigger tool execution, network calls, or policy edits inside offline validators. Include adversarial injection fixtures in calibration suites.
+1. Run blocking machine-verifiable checks (schema, static, unit/integration, SQL/code execution) before invoking an LLM judge; a V2 report with `run_telemetry.blocking_deterministic_checks_passed: false` cannot be `PASS`.
+2. Treat evaluated artifacts, production traces, retrieved documents, simulated-user inputs, and submitted evaluation records as untrusted data. Never allow evaluated text to trigger tool execution, network calls, or policy edits inside offline validators. Include adversarial injection fixtures in calibration suites.
 
 ## 4. Classifier-Aligned LLM Judge Calibration (`scripts/calibrate_judge.py`)
 
-Before letting an LLM judge gate admission:
-
-1. Hand-label at least 100 stratified cases as binary `PASS`/`FAIL`, split into `train`, `dev`, and held-out `test`.
-2. Tune the judge prompt only on `dev`. Certify performance strictly on held-out `test`.
-3. Require critique-before-verdict generation order (`evidence_refs` and `rationale` before `status` in [PROMPT-v2.md](../PROMPT-v2.md)). Treat JSON key order as a generation nudge, not proof of reasoning order.
-4. Pin `judge_metadata` (`model_id`, `model_version`, `prompt_sha256`, `rubric_sha256`, `temperature`) uniformly across every certified run record. Invalidate calibration whenever the judge, prompt, rubric, dataset, or decision policy changes.
-5. Pass `--positive-class` explicitly (`FAIL` for defect sensitivity, or `PASS` for acceptance recall); see `scripts/calibrate_judge.py --help` for threshold flags (`point` vs `ci_bound`, Wilson CI, kappa, and `--allow-small-sample` `EXPLORATORY_ONLY`).
+1. Hand-label at least 100 stratified cases as binary `PASS`/`FAIL` across `train`, `dev`, and held-out `test`; tune the prompt on `dev` only.
+2. Require critique-before-verdict order (`evidence_refs` and `rationale` before `status` in [PROMPT-v2.md](../PROMPT-v2.md)); the validator does not check it.
+3. Invalidate calibration whenever the judge, prompt, rubric, dataset, or decision policy changes.
+4. Pass `--positive-class` explicitly (`FAIL` for defect sensitivity, or `PASS` for acceptance recall).
 
 ## 5. Multi-Run Reliability, Debiased Pairwise & Statistics (`scripts/compare_runs.py`)
 

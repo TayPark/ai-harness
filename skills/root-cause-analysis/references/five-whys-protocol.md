@@ -1,7 +1,5 @@
 # Evidence-Bound 5 Whys Protocol Across SDLC Stages
 
-Use this reference when applying `root-cause-analysis` across software engineering (SWE) and forward-deployed / systems-integration (FDE/SI) lifecycles.
-
 ## 1. Stage-by-Stage 5 Whys Application Matrix
 
 | SDLC Stage | Typical Trigger | Core 5 Whys Question Chain | Primary Evidence Sources | Handoff Target |
@@ -14,7 +12,7 @@ Use this reference when applying `root-cause-analysis` across software engineeri
 
 ## 2. Branching Causal Tree Pattern
 
-Real engineering failures rarely have a single linear cause. Split branches whenever two independent conditions were required for the symptom to occur:
+Split branches whenever two independent conditions were required for the symptom:
 
 ```text
 Symptom: Downstream analytics and agent answers showed stale inventory for 6 hours.
