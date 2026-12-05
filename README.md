@@ -223,7 +223,7 @@ python -m pip install -r skills/spec-driven-development/02-assessment/sdd-02-ass
 ## Contributing
 
 1. Check the catalog for an existing skill that covers the proposed task.
-2. Read [AGENTS.md](AGENTS.md) for admission criteria and the required gate.
+2. Read [AGENTS.md](AGENTS.md) for the required gate.
 3. Make the change under `skills/`, update affected catalog and validator entries, and run the checks.
 4. Open a pull request describing the use case and the checks you ran.
 
