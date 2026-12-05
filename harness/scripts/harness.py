@@ -564,7 +564,6 @@ def build_root_instruction(spec: dict[str, Any], home: Path) -> str:
     parts = [
         GENERATED_HEADER,
         (CORE_DIR / "AGENTS.md").read_text(encoding="utf-8").strip(),
-        (CORE_DIR / "GUARDRAIL.md").read_text(encoding="utf-8").strip(),
         (CORE_DIR / "RESPONSE.md").read_text(encoding="utf-8").strip(),
         spec["override"].read_text(encoding="utf-8").strip(),
     ]
@@ -2083,7 +2082,7 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
             text = root_file.read_text(encoding="utf-8")
             if GENERATED_HEADER.strip() not in text:
                 errors.append(f"[{name}] missing generated header in {root_file}")
-            for marker in ("# Core Working Preferences", "# Guardrails", "# 응답 형식"):
+            for marker in ("# Core Working Preferences", "# 응답 형식"):
                 cnt = text.count(marker)
                 if cnt == 0:
                     errors.append(f"[{name}] required section '{marker}' missing in {root_file}")
