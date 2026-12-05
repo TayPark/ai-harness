@@ -40,9 +40,9 @@ def _git_out(repo: Path, args: list[str]) -> str:
 def _changed_markdown_files(repo: Path, base: str) -> list[str]:
     files: set[str] = set()
     for diff_args in (
-        ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", f"{base}...HEAD", "--", "*.md"],
-        ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AM", "--", "*.md"],
-        ["-c", "core.quotePath=false", "diff", "--cached", "--name-only", "--diff-filter=AM", "--", "*.md"],
+        ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AMR", f"{base}...HEAD", "--", "*.md"],
+        ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AMR", "--", "*.md"],
+        ["-c", "core.quotePath=false", "diff", "--cached", "--name-only", "--diff-filter=AMR", "--", "*.md"],
     ):
         res = subprocess.run(["git", "-C", str(repo), *diff_args], check=False, text=True, capture_output=True)
         if res.returncode == 0:

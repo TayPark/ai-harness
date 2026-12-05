@@ -145,3 +145,17 @@ def test_changed_markdown_skips_files_deleted_in_worktree(tmp_path: Path) -> Non
     _git(work, "commit", "-m", "add docs")
     (work / "GONE.md").unlink()
     assert deploy_mod._changed_markdown_files(work, "origin/main") == ["KEEP.md"]
+
+
+def test_changed_markdown_includes_renamed_files(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    body = "".join(f"Line {i} of the guide.\n" for i in range(20))
+    (work / "OLD.md").write_text(body, encoding="utf-8")
+    _git(work, "add", "OLD.md")
+    _git(work, "commit", "-m", "add guide")
+    _git(work, "push", "origin", "main")
+    _git(work, "checkout", "-b", "feature")
+    _git(work, "mv", "OLD.md", "NEW.md")
+    (work / "NEW.md").write_text(body + "One edited line.\n", encoding="utf-8")
+    _git(work, "commit", "-am", "rename and edit guide")
+    assert deploy_mod._changed_markdown_files(work, "origin/main") == ["NEW.md"]
