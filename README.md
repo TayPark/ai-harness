@@ -146,7 +146,7 @@ For Antigravity, `harness.py sync` registers 6 hook entries backed by 4 subcomma
 - `AI_HARNESS_HOOK_MODE=enforce|audit`: default `enforce` blocks (invalid values also enforce); `audit` logs would-be blocks without blocking.
 - `AI_HARNESS_NO_HOOKS=1`: bypasses the guard hook.
 - `harness/core/TOOLCHAIN.md`: on-demand language toolchain reference copied to `roles/` by `sync`.
-- `scripts/check_test_gaming.py --base origin/main`: fails on new skip markers, test or assertion count drops, and edits to protected gate files.
+- `scripts/check_test_gaming.py --base origin/main`: fails on new skip markers, test or assertion count drops, and edits to protected gate files. A protected edit passes only when every commit touching the file carries a `Gate-Edit: <reason>` trailer, so CI accepts audited gate changes.
 - `scripts/eval_trajectory.py --fixture tests/fixtures/harness_golden_trajectories.json`: replays golden agent trajectories against guardrail rules.
 
 ### Manual skills-only symlink loop

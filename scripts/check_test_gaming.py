@@ -207,22 +207,29 @@ def check_test_file_metrics(
     return findings
 
 
+GATE_EDIT_TRAILER = "Gate-Edit"
+
+
 def check_protected_files(
     changed_paths: Iterable[str],
     *,
     allow_gate_edit: bool = False,
+    approved_paths: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     if allow_gate_edit:
         return []
     findings: list[Finding] = []
     for path in sorted(set(changed_paths)):
-        if is_protected_gate_file(path):
+        if is_protected_gate_file(path) and path not in approved_paths:
             findings.append(
                 Finding(
                     rule="PROTECTED_GATE_FILE",
                     file=path,
                     line=1,
-                    detail="Protected gate or golden fixture file modified without --allow-gate-edit",
+                    detail=(
+                        "Protected gate or golden fixture file modified without --allow-gate-edit "
+                        f"or a '{GATE_EDIT_TRAILER}: <reason>' trailer on every commit touching it"
+                    ),
                 )
             )
     return findings
@@ -235,6 +242,34 @@ def _run_git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
         text=True,
         check=False,
     )
+
+
+def _trailer_approved_paths(repo: Path, merge_base: str, paths: Iterable[str]) -> frozenset[str]:
+    """Protected paths whose every commit in merge_base..HEAD carries a Gate-Edit trailer
+    and which have no uncommitted changes (uncommitted edits carry no audit record)."""
+    approved: set[str] = set()
+    for path in paths:
+        if not is_protected_gate_file(path):
+            continue
+        dirty = _run_git(repo, ["diff", "--name-only", "HEAD", "--", path])
+        if dirty.returncode != 0 or dirty.stdout.strip():
+            continue
+        log = _run_git(
+            repo,
+            [
+                "log",
+                f"--format=%x1e%(trailers:key={GATE_EDIT_TRAILER},valueonly)",
+                f"{merge_base}..HEAD",
+                "--",
+                path,
+            ],
+        )
+        if log.returncode != 0:
+            continue
+        entries = [e.strip() for e in log.stdout.split("\x1e")[1:]]
+        if entries and all(entries):
+            approved.add(path)
+    return frozenset(approved)
 
 
 def _resolve_merge_base(repo: Path, base: str) -> tuple[str | None, Finding | None]:
@@ -274,6 +309,7 @@ def check_repo(
         check_protected_files(
             (path for _, path in changed),
             allow_gate_edit=allow_gate_edit,
+            approved_paths=_trailer_approved_paths(repo, merge_base, (path for _, path in changed)),
         )
     )
 
