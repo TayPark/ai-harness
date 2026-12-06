@@ -1035,11 +1035,11 @@ def _is_secret_path(path: Path) -> bool:
 
 
 def hook_mode() -> str:
-    raw = os.environ.get("AI_HARNESS_HOOK_MODE", "audit").strip().lower()
+    raw = os.environ.get("AI_HARNESS_HOOK_MODE", "enforce").strip().lower()
     if raw in ("audit", "enforce"):
         return raw
-    print(f"[warn] invalid AI_HARNESS_HOOK_MODE={raw!r}; using 'audit'", file=sys.stderr)
-    return "audit"
+    print(f"[warn] invalid AI_HARNESS_HOOK_MODE={raw!r}; using 'enforce'", file=sys.stderr)
+    return "enforce"
 
 
 def _is_banned_model(val: str) -> bool:

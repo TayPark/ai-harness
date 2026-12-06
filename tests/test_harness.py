@@ -751,7 +751,18 @@ class HarnessLifecycleTests(unittest.TestCase):
             timeout=5,
             check=True,
         )
-        self.assertEqual(json.loads(proc_default.stdout)["decision"], "allow")
+        self.assertEqual(json.loads(proc_default.stdout)["decision"], "deny")
+        env_audit = {**env_default, "AI_HARNESS_HOOK_MODE": "audit"}
+        proc_audit = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
+            input=deny_payload,
+            env=env_audit,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_audit.stdout)["decision"], "allow")
         tfile = harness.state_dir_for(self.home) / "traces.jsonl"
         audit_rec = json.loads(tfile.read_text(encoding="utf-8").splitlines()[-1])
         self.assertEqual(audit_rec["event"], "PreToolUseAudit")
@@ -1382,13 +1393,13 @@ class HarnessHardeningTests(unittest.TestCase):
     def test_hook_mode_shared_default_and_invalid(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("AI_HARNESS_HOOK_MODE", None)
-            self.assertEqual(harness.hook_mode(), "audit")
-            os.environ["AI_HARNESS_HOOK_MODE"] = "ENFORCE"
             self.assertEqual(harness.hook_mode(), "enforce")
-            os.environ["AI_HARNESS_HOOK_MODE"] = "bogus"
+            os.environ["AI_HARNESS_HOOK_MODE"] = "AUDIT"
             self.assertEqual(harness.hook_mode(), "audit")
+            os.environ["AI_HARNESS_HOOK_MODE"] = "bogus"
+            self.assertEqual(harness.hook_mode(), "enforce")
         payload = json.dumps({"invocationNum": 99})
-        proc = self._run("hook-budget", payload, extra=["--event", "PreInvocation", "--max-iterations", "5"])
+        proc = self._run("hook-budget", payload, mode="audit", extra=["--event", "PreInvocation", "--max-iterations", "5"])
         self.assertEqual(json.loads(proc.stdout), {})
         proc = self._run("hook-budget", payload, mode="enforce", extra=["--event", "PreInvocation", "--max-iterations", "5"])
         self.assertEqual(json.loads(proc.stdout)["terminationBehavior"], "terminate")

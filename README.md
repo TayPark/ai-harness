@@ -143,7 +143,7 @@ python3 ~/repositories/ai-harness/harness/scripts/harness.py restore latest
 
 For Antigravity, `harness.py sync` registers 6 hook entries backed by 4 subcommands: `hook-sync` (`SessionStart`), `hook-guard` (`PreToolUse`), `hook-budget` (`PreInvocation`, `Stop`), and `hook-telemetry` (`PostToolUse`, `Stop`).
 
-- `AI_HARNESS_HOOK_MODE=audit|enforce`: default `audit` logs would-be blocks without blocking; `enforce` activates blocking.
+- `AI_HARNESS_HOOK_MODE=enforce|audit`: default `enforce` blocks (invalid values also enforce); `audit` logs would-be blocks without blocking.
 - `AI_HARNESS_NO_HOOKS=1`: bypasses the guard hook.
 - `harness/core/TOOLCHAIN.md`: on-demand language toolchain reference copied to `roles/` by `sync`.
 - `scripts/check_test_gaming.py --base origin/main`: fails on new skip markers, test or assertion count drops, and edits to protected gate files.
