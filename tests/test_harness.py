@@ -730,7 +730,7 @@ class HarnessLifecycleTests(unittest.TestCase):
             res = harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}})
             self.assertEqual(res["decision"], "force_ask", f"expected force_ask for {cmd!r}, got {res}")
 
-        # CLI subprocess: default (audit) vs enforce vs AI_HARNESS_NO_HOOKS=1
+        # CLI subprocess: default (enforce) vs audit vs AI_HARNESS_NO_HOOKS=1
         deny_payload = json.dumps(
             {
                 "conversationId": "conv-audit",
