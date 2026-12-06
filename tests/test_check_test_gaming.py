@@ -239,6 +239,33 @@ class GitRepoIntegrationTests(unittest.TestCase):
         self.assertEqual(override_code, 0)
         self.assertEqual(json.loads(override_out)["status"], "pass")
 
+    def test_gate_edit_trailer_approves_only_committed_trailered_paths(self) -> None:
+        self._git("checkout", "-q", "-b", "feature")
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 0, stdout)
+        self._write(".github/workflows/eval-gates.yml", "name: changed\n")
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 1, "uncommitted gate edit must fail")
+        self._git("commit", "-am", "ci: change gate\n\nGate-Edit: audited CI change")
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 0, stdout)
+
+        self._write(".github/workflows/eval-gates.yml", "name: changed again\n")
+        self._git("commit", "-am", "ci: sneaky follow-up without trailer")
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 1)
+        self.assertEqual({f["file"] for f in json.loads(stdout)["findings"]}, {".github/workflows/eval-gates.yml"})
+
+        self._write("tests/fixtures/harness_golden_trajectories.json", '{"cases": [2]}\n')
+        self._git("commit", "-am", "fixture\n\nGate-Edit: approved")
+        self._write("tests/fixtures/harness_golden_trajectories.json", '{"cases": [3]}\n')
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "tests/fixtures/harness_golden_trajectories.json",
+            {f["file"] for f in json.loads(stdout)["findings"]},
+        )
+
     def test_invalid_base_ref_fails_closed(self) -> None:
         stdout = io.StringIO()
         stderr = io.StringIO()
