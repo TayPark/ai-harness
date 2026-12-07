@@ -363,7 +363,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         rec = json.loads(lines[0])
         self.assertEqual(rec["role"], "implementer")
-        self.assertTrue(rec["schema_valid"])
+        self.assertIsNone(rec["schema_valid"])
 
     def test_prompt_cache_fields_validation_and_backward_compat(self) -> None:
         ws = self.home / "ws"
@@ -2026,6 +2026,96 @@ class HarnessHardeningTests(unittest.TestCase):
         data["hooks"]["PreToolUse"] = []
         claude_settings.write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
+
+    def test_observability_fixes_host_enforce_benchmark_truncation_rotation_and_env_regex(self) -> None:
+        env_enforce = {k: v for k, v in os.environ.items() if k not in ("AI_HARNESS_NO_HOOKS", "AI_HARNESS_HOOK_MODE")}
+        env_enforce["AI_HARNESS_HOOK_MODE"] = "enforce"
+
+        # 1. Antigravity normalize_hook_event always stamps host="antigravity"
+        ag_ev = harness.normalize_hook_event(
+            {"conversationId": "c-ag", "toolCall": {"name": "read_file", "args": {"Path": "README.md"}}},
+            host="antigravity",
+        )
+        self.assertEqual(ag_ev["host"], "antigravity")
+
+        # 2. Enforce mode logs PreToolUseEnforce and PreInvocationEnforce
+        proc_guard = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--host", "antigravity", "--home", str(self.home)],
+            input=json.dumps({"conversationId": "c-enf", "toolCall": {"name": "read_file", "args": {"path": ".env"}}}),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_guard.stdout)["decision"], "deny")
+
+        proc_budget = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-budget", "--event", "PreInvocation", "--max-iterations", "2", "--home", str(self.home)],
+            input=json.dumps({"conversationId": "c-enf", "invocationNum": 3}),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_budget.stdout)["terminationBehavior"], "terminate")
+
+        traces = [
+            json.loads(line)
+            for line in (harness.state_dir_for(self.home) / "traces.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertTrue(any(r.get("event") == "PreToolUseEnforce" and r.get("decision") == "deny" and r.get("host") == "antigravity" for r in traces))
+        self.assertTrue(any(r.get("event") == "PreInvocationEnforce" and r.get("terminated") is True and r.get("host") == "antigravity" for r in traces))
+
+        # 3. append_benchmark preserves None for missing schema_valid / verdict_agreed
+        bpath = harness.append_benchmark(self.home, {"role": "scout", "model": "test"})
+        brec = json.loads(bpath.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertIsNone(brec["schema_valid"])
+        self.assertIsNone(brec["verdict_agreed"])
+
+        # 4. args truncation + error_class tagging + size-based rotation
+        big_content = "x" * 2500
+        harness.append_trace(
+            self.home,
+            {
+                "conversationId": "c-trunc",
+                "host": "antigravity",
+                "toolCall": {"name": "write_file", "args": {"Content": big_content, "Path": "a.py"}},
+                "error": "transport error (ResourceExhausted, HTTP 429): Individual quota reached",
+            },
+        )
+        tfile = harness.state_dir_for(self.home) / "traces.jsonl"
+        rec_trunc = json.loads(tfile.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertTrue(rec_trunc["args_truncated"])
+        self.assertIn("[truncated ", rec_trunc["args"]["Content"])
+        self.assertEqual(rec_trunc["error_class"], "provider_quota")
+        self.assertEqual(harness._classify_error("HTTP 503 No capacity"), "provider_unavailable")
+        self.assertEqual(harness._classify_error("Aside isn't running on this machine"), "tool_env")
+        self.assertEqual(harness._classify_error("file does not exist"), "agent_error")
+
+        # Rotation when max_bytes exceeded
+        harness.append_trace(self.home, {"conversationId": "c-rot", "host": "antigravity"}, max_bytes=1)
+        rot1 = tfile.with_name("traces.jsonl.1")
+        self.assertTrue(rot1.is_file())
+        self.assertEqual(len(tfile.read_text(encoding="utf-8").splitlines()), 1)
+
+        # 5. budget-state tracks pre_invocations + max_invocation_num and preserves across Stop
+        harness.evaluate_budget_event({"conversationId": "c-cnt", "invocationNum": 2}, self.home, event_kind="PreInvocation", max_iterations=10)
+        harness.evaluate_budget_event({"conversationId": "c-cnt", "invocationNum": 5}, self.home, event_kind="PreInvocation", max_iterations=10)
+        harness.evaluate_budget_event({"conversationId": "c-cnt", "executionNum": 0, "terminationReason": "NO_TOOL_CALL"}, self.home, event_kind="Stop")
+        bstate = json.loads((harness.state_dir_for(self.home) / "budget-state.json").read_text(encoding="utf-8"))
+        self.assertEqual(bstate["c-cnt"]["pre_invocations"], 2)
+        self.assertEqual(bstate["c-cnt"]["max_invocation_num"], 5)
+
+        # 6. Escaped regex literal `\.env` in rg is allowed, while `cat .env` and `cat \.env` stay denied
+        res_rg = harness.evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"command": r'rg -n "dotenv|load_dotenv|\.env|cookie" src/'}}}
+        )
+        self.assertEqual(res_rg["decision"], "allow")
+        for bad_cmd in ("cat .env", r"cat \.env"):
+            res_bad = harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"command": bad_cmd}}})
+            self.assertEqual(res_bad["decision"], "deny", bad_cmd)
 
 
 class _Denied:

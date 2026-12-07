@@ -583,11 +583,11 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
     q_home = shlex.quote(str(home))
     if kind == "antigravity":
         sync_cmd = f"python3 {q_script} hook-sync --json --home {q_home} {HOOK_MARKER}"
-        guard_cmd = f"python3 {q_script} hook-guard --home {q_home}"
+        guard_cmd = f"python3 {q_script} hook-guard --host antigravity --home {q_home}"
         budget_pre_cmd = f"python3 {q_script} hook-budget --event PreInvocation --home {q_home}"
         budget_stop_cmd = f"python3 {q_script} hook-budget --event Stop --home {q_home}"
-        telemetry_post_cmd = f"python3 {q_script} hook-telemetry --event PostToolUse --home {q_home}"
-        telemetry_stop_cmd = f"python3 {q_script} hook-telemetry --event Stop --home {q_home}"
+        telemetry_post_cmd = f"python3 {q_script} hook-telemetry --event PostToolUse --host antigravity --home {q_home}"
+        telemetry_stop_cmd = f"python3 {q_script} hook-telemetry --event Stop --host antigravity --home {q_home}"
         data[ANTIGRAVITY_HOOK_KEY] = {
             "enabled": True,
             "SessionStart": [
@@ -978,8 +978,12 @@ BANNED_GEMINI_MODEL_SUBSTR = "gemini-3.8-flash"
 BANNED_GEMINI_MODEL_EXACT = frozenset({"flash", "flash_lite"})
 HOOK_STDIN_MAX = 262144
 BUDGET_STATE_MAX_ENTRIES = 500
+TRACES_MAX_BYTES = 10 * 1024 * 1024
+TRACES_MAX_ROTATIONS = 3
+TRACE_ARG_MAX_CHARS = 1024
+TRACE_KEY_ARG_MAX_CHARS = 2048
 SECRET_TEXT_RE = re.compile(
-    r"(?<![\w])\.env(?!\.example(?![\w.-]))(?:\.[\w-]+)?(?![\w])|(?<![\w])\.ssh(?![\w])|id_rsa|id_ed25519|\.pem(?![\w])|\.key(?![\w])"
+    r"(?<![\w\\])\.env(?!\.example(?![\w.-]))(?:\.[\w-]+)?(?![\w])|(?<![\w])\.ssh(?![\w])|id_rsa|id_ed25519|\.pem(?![\w])|\.key(?![\w])"
 )
 SHELL_SPLIT_RE = re.compile(r"[;&|()<>\s'\"`]+")
 CACHE_COHORTS = {"ro", "rw", "verify", "none"}
@@ -1118,17 +1122,16 @@ def _is_protected_harness_path(path: Path) -> bool:
 
 
 def normalize_hook_event(event: dict[str, Any], host: str = "antigravity") -> dict[str, Any]:
-    if host != "claude" and not ("tool_name" in event and "toolCall" not in event):
-        return event
     norm = dict(event)
-    if "toolCall" not in norm and ("tool_name" in norm or "tool_input" in norm):
-        t_input = norm.get("tool_input")
-        norm["toolCall"] = {
-            "name": norm.get("tool_name"),
-            "args": t_input if isinstance(t_input, dict) else {},
-        }
-    if "conversationId" not in norm and norm.get("session_id") is not None:
-        norm["conversationId"] = norm["session_id"]
+    if host == "claude" or ("tool_name" in norm and "toolCall" not in norm):
+        if "toolCall" not in norm and ("tool_name" in norm or "tool_input" in norm):
+            t_input = norm.get("tool_input")
+            norm["toolCall"] = {
+                "name": norm.get("tool_name"),
+                "args": t_input if isinstance(t_input, dict) else {},
+            }
+        if "conversationId" not in norm and norm.get("session_id") is not None:
+            norm["conversationId"] = norm["session_id"]
     norm.setdefault("host", host)
     return norm
 
@@ -1306,6 +1309,17 @@ def cmd_hook_guard(home: Path, host: str = "antigravity") -> int:
         )
         print(json.dumps(format_guard_response({"decision": "allow"}, host=host)))
         return 0
+    if mode == "enforce" and result.get("decision") != "allow" and not stdin_err:
+        append_trace(
+            home,
+            event,
+            event_kind="PreToolUseEnforce",
+            extra={
+                "decision": result.get("decision"),
+                "reason": _redact_secrets(result.get("reason", "")),
+                "host": host,
+            },
+        )
     print(json.dumps(format_guard_response(result, host=host), ensure_ascii=False))
     return 0
 
@@ -1383,17 +1397,20 @@ def evaluate_budget_event(
         sdir = ensure_state_dir(home)
         state_file = sdir / "budget-state.json"
         conv_id = str(event.get("conversationId") or "default")
-        entry = {
-            "executionNum": event.get("executionNum"),
-            "terminationReason": event.get("terminationReason"),
-            "error": _redact_secrets(event.get("error")) if event.get("error") is not None else None,
-            "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
         with open(sdir / ".budget-state.lock", "w", encoding="utf-8") as lf:
             fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
             try:
                 all_state = load_json_file(state_file) if state_file.is_file() else {}
-                all_state.pop(conv_id, None)
+                prev = all_state.pop(conv_id, None)
+                prev_dict = prev if isinstance(prev, dict) else {}
+                entry = {
+                    "executionNum": event.get("executionNum"),
+                    "pre_invocations": prev_dict.get("pre_invocations", 0),
+                    "max_invocation_num": prev_dict.get("max_invocation_num"),
+                    "terminationReason": event.get("terminationReason"),
+                    "error": _redact_secrets(event.get("error")) if event.get("error") else None,
+                    "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                }
                 all_state[conv_id] = entry
                 while len(all_state) > BUDGET_STATE_MAX_ENTRIES:
                     all_state.pop(next(iter(all_state)))
@@ -1401,6 +1418,30 @@ def evaluate_budget_event(
             finally:
                 fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
         return {}
+
+    sdir = ensure_state_dir(home)
+    state_file = sdir / "budget-state.json"
+    conv_id = str(event.get("conversationId") or "default")
+    inv_num = event.get("invocationNum")
+    inv_int = inv_num if isinstance(inv_num, int) and not isinstance(inv_num, bool) else None
+    with open(sdir / ".budget-state.lock", "w", encoding="utf-8") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            all_state = load_json_file(state_file) if state_file.is_file() else {}
+            prev = all_state.pop(conv_id, None)
+            entry = dict(prev) if isinstance(prev, dict) else {}
+            cur_pre = entry.get("pre_invocations", 0)
+            entry["pre_invocations"] = (cur_pre if isinstance(cur_pre, int) and not isinstance(cur_pre, bool) else 0) + 1
+            if inv_int is not None:
+                prev_max = entry.get("max_invocation_num")
+                entry["max_invocation_num"] = max(prev_max, inv_int) if isinstance(prev_max, int) else inv_int
+            entry["ts"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            all_state[conv_id] = entry
+            while len(all_state) > BUDGET_STATE_MAX_ENTRIES:
+                all_state.pop(next(iter(all_state)))
+            atomic_write_json(state_file, all_state, mode=0o600)
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
     limit = max_iterations
     if limit is None:
@@ -1410,10 +1451,9 @@ def evaluate_budget_event(
         except ValueError:
             limit = DEFAULT_MAX_ITERATIONS
 
-    inv_num = event.get("invocationNum")
-    if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > limit:
+    if inv_int is not None and inv_int > limit:
         msg = (
-            f"ai-harness budget exceeded: invocationNum ({inv_num}) > "
+            f"ai-harness budget exceeded: invocationNum ({inv_int}) > "
             f"max_iterations ({limit}) [stop_reason=max_iterations]"
         )
         return {
@@ -1427,23 +1467,30 @@ def cmd_hook_budget(home: Path, event_kind: str | None = None, max_iterations: i
     if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
         print("{}")
         return 0
-    event = _read_hook_stdin()
+    event = normalize_hook_event(_read_hook_stdin(), host="antigravity")
     result = evaluate_budget_event(event, home, event_kind=event_kind, max_iterations=max_iterations)
-    if hook_mode() != "enforce" and result.get("terminationBehavior") == "terminate":
+    if result.get("terminationBehavior") == "terminate":
         reason = (
             result.get("injectSteps", [{}])[0]
             .get("errorMessage", {})
             .get("userMessage", "max_iterations")
         )
+        if hook_mode() != "enforce":
+            append_trace(
+                home,
+                event,
+                event_kind="PreInvocationAudit",
+                extra={"would_terminate": True, "reason": reason},
+            )
+            print(f"[audit] hook-budget would terminate: {result}", file=sys.stderr)
+            print("{}")
+            return 0
         append_trace(
             home,
             event,
-            event_kind="PreInvocationAudit",
-            extra={"would_terminate": True, "reason": reason},
+            event_kind="PreInvocationEnforce",
+            extra={"terminated": True, "reason": reason},
         )
-        print(f"[audit] hook-budget would terminate: {result}", file=sys.stderr)
-        print("{}")
-        return 0
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
@@ -1468,11 +1515,87 @@ def _redact_secrets(obj: Any) -> Any:
     return obj
 
 
+def _truncate_args(obj: Any, parent_key: str = "") -> tuple[Any, bool]:
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        truncated = False
+        for k, v in obj.items():
+            k_str = str(k)
+            val, was_trunc = _truncate_args(v, k_str)
+            out[k_str] = val
+            truncated = truncated or was_trunc
+        return out, truncated
+    if isinstance(obj, list):
+        out_list: list[Any] = []
+        truncated = False
+        for item in obj:
+            val, was_trunc = _truncate_args(item, parent_key)
+            out_list.append(val)
+            truncated = truncated or was_trunc
+        return out_list, truncated
+    if isinstance(obj, str):
+        kl = parent_key.lower()
+        limit = (
+            TRACE_KEY_ARG_MAX_CHARS
+            if (kl in PATH_ARG_KEYS or kl in COMMAND_ARG_KEYS or kl.endswith("path"))
+            else TRACE_ARG_MAX_CHARS
+        )
+        if len(obj) > limit:
+            omitted = len(obj) - limit
+            return f"{obj[:limit]}...[truncated {omitted} chars]", True
+        return obj, False
+    return obj, False
+
+
+def _classify_error(err: Any) -> str:
+    text = str(err).lower()
+    if "429" in text or "resourceexhausted" in text or "quota" in text:
+        return "provider_quota"
+    if (
+        "503" in text
+        or "unavailable" in text
+        or "no capacity" in text
+        or "transport error" in text
+        or "request failed" in text
+    ):
+        return "provider_unavailable"
+    if (
+        "aside isn't running" in text
+        or "extension request timeout" in text
+        or "path escapes" in text
+        or "timed out" in text
+        or "permissionerror" in text
+        or "eperm" in text
+    ):
+        return "tool_env"
+    return "agent_error"
+
+
+def _rotate_traces_if_needed(
+    tfile: Path,
+    max_bytes: int = TRACES_MAX_BYTES,
+    max_rotations: int = TRACES_MAX_ROTATIONS,
+) -> None:
+    if not tfile.is_file():
+        return
+    try:
+        if tfile.stat().st_size < max_bytes:
+            return
+    except OSError:
+        return
+    for idx in range(max_rotations, 0, -1):
+        src = tfile if idx == 1 else tfile.with_name(f"{tfile.name}.{idx - 1}")
+        dst = tfile.with_name(f"{tfile.name}.{idx}")
+        if src.is_file():
+            os.replace(src, dst)
+
+
 def append_trace(
     home: Path,
     event: dict[str, Any],
     event_kind: str | None = None,
     extra: dict[str, Any] | None = None,
+    max_bytes: int = TRACES_MAX_BYTES,
 ) -> Path:
     sdir = ensure_state_dir(home)
     tfile = sdir / "traces.jsonl"
@@ -1496,9 +1619,14 @@ def append_trace(
         if tool_call.get("name") is not None:
             record["tool_name"] = str(tool_call["name"])
         if "args" in tool_call:
-            record["args"] = _redact_secrets(tool_call["args"])
+            redacted_args = _redact_secrets(tool_call["args"])
+            trunc_args, was_truncated = _truncate_args(redacted_args)
+            record["args"] = trunc_args
+            if was_truncated:
+                record["args_truncated"] = True
     if event.get("error"):
         record["error"] = _redact_secrets(event["error"])
+        record["error_class"] = _classify_error(event["error"])
     if event.get("terminationReason") is not None:
         record["terminationReason"] = str(event["terminationReason"])
     if event.get("executionNum") is not None:
@@ -1515,6 +1643,7 @@ def append_trace(
     with open(lock_path, "w", encoding="utf-8") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         try:
+            _rotate_traces_if_needed(tfile, max_bytes=max_bytes)
             with open(tfile, "a", encoding="utf-8") as tf:
                 tf.write(line)
                 tf.flush()
@@ -2177,10 +2306,10 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
         "host": record.get("host", "unknown"),
         "task_type": record.get("task_type", "unknown"),
         "hitl_turns": int(record.get("hitl_turns", 0)),
-        "schema_valid": bool(record.get("schema_valid", True)),
+        "schema_valid": None if record.get("schema_valid") is None else bool(record["schema_valid"]),
         "scope_violations": int(record.get("scope_violations", 0)),
         "defects_caught": int(record.get("defects_caught", 0)),
-        "verdict_agreed": bool(record.get("verdict_agreed", True)),
+        "verdict_agreed": None if record.get("verdict_agreed") is None else bool(record["verdict_agreed"]),
         "latency_s": float(record.get("latency_s", 0.0)),
     }
     if record.get("cache_cohort") is not None:
