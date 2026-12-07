@@ -275,6 +275,47 @@ class GitRepoIntegrationTests(unittest.TestCase):
         payload = json.loads(stdout.getvalue())
         self.assertEqual(payload["findings"][0]["rule"], "GIT_ERROR")
 
+    def test_protected_gate_prefixes_cover_harness_and_scripts(self) -> None:
+        for path in (
+            "harness/scripts/harness.py",
+            "scripts/deploy-and-sync.py",
+            "skills/evaluate-with-rubric/scripts/compare_runs.py",
+        ):
+            self.assertTrue(ctg.is_protected_gate_file(path), path)
+            self._write(path, "# edited\n")
+            self._git("add", path)
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 1)
+        findings = json.loads(stdout)["findings"]
+        self.assertEqual(
+            {f["file"] for f in findings if f["rule"] == "PROTECTED_GATE_FILE"},
+            {
+                "harness/scripts/harness.py",
+                "scripts/deploy-and-sync.py",
+                "skills/evaluate-with-rubric/scripts/compare_runs.py",
+            },
+        )
+
+    def test_trivial_constant_assert_fails_closed(self) -> None:
+        self._write(
+            "tests/test_math.py",
+            "def test_add():\n    assert 1 + 1 == 2\n\n"
+            "def test_sub():\n    assert True\n",
+        )
+        code, stdout, _ = self._run_cli("--json")
+        self.assertEqual(code, 1)
+        rules = [f["rule"] for f in json.loads(stdout)["findings"]]
+        self.assertIn("NO_TRIVIAL_ASSERT", rules)
+
+        # assert False is a legitimate forced failure, not a trivial passing assertion
+        self._write(
+            "tests/test_math.py",
+            "def test_add():\n    assert 1 + 1 == 2\n\n"
+            "def test_sub():\n    if False:\n        assert False\n    assert 3 - 1 == 2\n",
+        )
+        code_ok, stdout_ok, _ = self._run_cli("--json")
+        self.assertEqual(code_ok, 0, stdout_ok)
+
 
 if __name__ == "__main__":
     unittest.main()

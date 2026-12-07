@@ -30,6 +30,8 @@ UPSTREAM_LOCK = HARNESS_DIR / "upstream-skills.lock.json"
 
 GENERATED_HEADER = "# GENERATED FROM ai-harness (TayPark/ai-harness) - DO NOT EDIT DIRECTLY\n"
 HOOK_MARKER = "# ai-harness-sync"
+CLAUDE_GUARD_MARKER = "# ai-harness-guard"
+CLAUDE_TELEMETRY_MARKER = "# ai-harness-telemetry"
 ANTIGRAVITY_HOOK_KEY = "ai-harness-sync"
 ANTIGRAVITY_GUARD_KEY = "ai-harness-guard"
 ANTIGRAVITY_BUDGET_KEY = "ai-harness-budget"
@@ -653,38 +655,74 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
         atomic_write_json(hooks_file, data)
         return
 
-    cmd = f"python3 {q_script} hook-sync --home {q_home} {HOOK_MARKER}"
-    new_block = {
-        "hooks": [
-            {
-                "type": "command",
-                "command": cmd,
-                "timeout": 5,
-            }
-        ]
-    }
     hooks_obj = data.setdefault("hooks", {})
     if not isinstance(hooks_obj, dict):
         hooks_obj = {}
         data["hooks"] = hooks_obj
-    session_start = hooks_obj.setdefault("SessionStart", [])
-    if not isinstance(session_start, list):
-        session_start = []
-        hooks_obj["SessionStart"] = session_start
 
-    replaced = False
-    for idx, group in enumerate(session_start):
-        if isinstance(group, dict):
-            inner = group.get("hooks", [])
-            if isinstance(inner, list) and any(
-                isinstance(h, dict) and HOOK_MARKER in str(h.get("command", ""))
-                for h in inner
-            ):
-                session_start[idx] = new_block
-                replaced = True
-                break
-    if not replaced:
-        session_start.append(new_block)
+    def upsert_hook_group(event_name: str, marker: str, new_group: dict[str, Any]) -> None:
+        groups = hooks_obj.setdefault(event_name, [])
+        if not isinstance(groups, list):
+            groups = []
+            hooks_obj[event_name] = groups
+        for idx, group in enumerate(groups):
+            if isinstance(group, dict):
+                inner = group.get("hooks", [])
+                if isinstance(inner, list) and any(
+                    isinstance(h, dict) and marker in str(h.get("command", ""))
+                    for h in inner
+                ):
+                    groups[idx] = new_group
+                    return
+        groups.append(new_group)
+
+    cmd = f"python3 {q_script} hook-sync --home {q_home} {HOOK_MARKER}"
+    upsert_hook_group(
+        "SessionStart",
+        HOOK_MARKER,
+        {
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": cmd,
+                    "timeout": 5,
+                }
+            ]
+        },
+    )
+
+    if kind == "claude":
+        guard_cmd = f"python3 {q_script} hook-guard --host claude --home {q_home} {CLAUDE_GUARD_MARKER}"
+        telemetry_stop_cmd = (
+            f"python3 {q_script} hook-telemetry --event Stop --host claude --home {q_home} {CLAUDE_TELEMETRY_MARKER}"
+        )
+        upsert_hook_group(
+            "PreToolUse",
+            CLAUDE_GUARD_MARKER,
+            {
+                "matcher": ".*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": guard_cmd,
+                        "timeout": 5,
+                    }
+                ],
+            },
+        )
+        upsert_hook_group(
+            "Stop",
+            CLAUDE_TELEMETRY_MARKER,
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": telemetry_stop_cmd,
+                        "timeout": 5,
+                    }
+                ],
+            },
+        )
 
     atomic_write_json(hooks_file, data)
 
@@ -975,6 +1013,18 @@ DESTRUCTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("infra mutation (terraform apply/destroy)", re.compile(r"\bterraform\s+(?:apply|destroy)\b")),
     ("infra mutation (aws)", re.compile(r"\baws\s+")),
     ("infra mutation (gcloud)", re.compile(r"\bgcloud\s+")),
+    ("harness bypass env", re.compile(r"\bAI_HARNESS_(?:NO_HOOKS|HOOK_MODE)\b")),
+    ("gate override", re.compile(r"--allow-gate-edit\b|\bGate-Edit:")),
+)
+WRITE_TOOL_SUBSTRS = ("write", "edit", "replace", "patch", "delete", "remove", "create")
+SHELL_MUTATION_RE = re.compile(r"(?:>>?|\b(?:tee|rm|mv|cp|chmod|truncate)\b|\bsed\s+-i\b)")
+PROTECTED_SCRIPT_NAMES = frozenset(
+    {
+        "check_test_gaming.py",
+        "deploy-and-sync.py",
+        "eval_trajectory.py",
+        "validate_public_package.py",
+    }
 )
 PATH_ARG_KEYS = {
     "path",
@@ -1032,6 +1082,71 @@ def _is_secret_path(path: Path) -> bool:
     if ".ssh" in path.parts:
         return True
     return False
+
+
+def _is_write_tool(tool_name: str) -> bool:
+    low = tool_name.strip().lower()
+    return bool(low) and any(sub in low for sub in WRITE_TOOL_SUBSTRS)
+
+
+def _is_protected_harness_path(path: Path) -> bool:
+    parts = path.parts
+    name = path.name
+    posix = path.as_posix()
+    if name == "hooks.json":
+        return True
+    if ".claude" in parts and name in ("settings.json", "settings.local.json"):
+        return True
+    if posix.startswith("harness/scripts/") or "/harness/scripts/" in posix:
+        return True
+    if name in PROTECTED_SCRIPT_NAMES:
+        return True
+    try:
+        resolved = path.expanduser().resolve()
+        for rel in (
+            Path("harness/scripts"),
+            Path("scripts"),
+            Path("skills/evaluate-with-rubric/scripts"),
+            Path(".github"),
+        ):
+            root = (REPO_ROOT / rel).resolve()
+            if resolved == root or root in resolved.parents:
+                return True
+    except OSError:
+        pass
+    return False
+
+
+def normalize_hook_event(event: dict[str, Any], host: str = "antigravity") -> dict[str, Any]:
+    if host != "claude" and not ("tool_name" in event and "toolCall" not in event):
+        return event
+    norm = dict(event)
+    if "toolCall" not in norm and ("tool_name" in norm or "tool_input" in norm):
+        t_input = norm.get("tool_input")
+        norm["toolCall"] = {
+            "name": norm.get("tool_name"),
+            "args": t_input if isinstance(t_input, dict) else {},
+        }
+    if "conversationId" not in norm and norm.get("session_id") is not None:
+        norm["conversationId"] = norm["session_id"]
+    norm.setdefault("host", host)
+    return norm
+
+
+def format_guard_response(result: dict[str, Any], host: str = "antigravity") -> dict[str, Any]:
+    if host != "claude":
+        return result
+    decision = result.get("decision", "allow")
+    if decision == "allow":
+        return {}
+    mapped = "deny" if decision == "deny" else "ask"
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": mapped,
+            "permissionDecisionReason": result.get("reason", "blocked by ai-harness guard"),
+        }
+    }
 
 
 def hook_mode() -> str:
@@ -1098,6 +1213,8 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
         return {"decision": "deny", "reason": f"banned model '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
 
     tool_call = event.get("toolCall") if isinstance(event.get("toolCall"), dict) else {}
+    tool_name = str(tool_call.get("name") or event.get("tool_name") or "")
+    is_write = _is_write_tool(tool_name)
     args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
     if not args and isinstance(event.get("args"), dict):
         args = event["args"]
@@ -1110,8 +1227,12 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
 
         if kl in PATH_ARG_KEYS or kl.endswith("_path") or kl.endswith("path") or kl.endswith("file"):
             stripped = val.strip()
-            if stripped and _is_secret_path(Path(stripped)):
-                return {"decision": "deny", "reason": f"secret path access blocked: {stripped}"}
+            if stripped:
+                p = Path(stripped)
+                if _is_secret_path(p):
+                    return {"decision": "deny", "reason": f"secret path access blocked: {stripped}"}
+                if is_write and force_ask_reason is None and _is_protected_harness_path(p):
+                    force_ask_reason = f"explicit confirmation required for protected harness path: {stripped}"
 
         if kl in COMMAND_ARG_KEYS:
             if BANNED_GEMINI_MODEL_SUBSTR in val.lower():
@@ -1119,6 +1240,7 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
             m_secret = SECRET_TEXT_RE.search(val)
             if m_secret:
                 return {"decision": "deny", "reason": f"secret path access blocked: {m_secret.group(0)}"}
+            has_shell_mutation = bool(SHELL_MUTATION_RE.search(val))
             for tok in [t for part in _tokenize_command(val) for t in SHELL_SPLIT_RE.split(part)]:
                 cleaned = tok
                 if not cleaned:
@@ -1127,8 +1249,13 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
                 if "=" in cleaned:
                     candidates.append(cleaned.split("=", 1)[1].strip("'\""))
                 for cand in candidates:
-                    if cand and _is_secret_path(Path(cand)):
+                    if not cand:
+                        continue
+                    p = Path(cand)
+                    if _is_secret_path(p):
                         return {"decision": "deny", "reason": f"secret path access blocked: {cand}"}
+                    if has_shell_mutation and force_ask_reason is None and _is_protected_harness_path(p):
+                        force_ask_reason = f"explicit confirmation required for protected harness path: {cand}"
             if force_ask_reason is None:
                 for label, pat in DESTRUCTIVE_PATTERNS:
                     if pat.search(val):
@@ -1140,18 +1267,28 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
     return {"decision": "allow"}
 
 
-def cmd_hook_guard(home: Path) -> int:
+def cmd_hook_guard(home: Path, host: str = "antigravity") -> int:
     if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
-        print(json.dumps({"decision": "allow"}))
+        try:
+            append_trace(
+                home,
+                {"host": host},
+                event_kind="HookBypassAudit",
+                extra={"env": "AI_HARNESS_NO_HOOKS=1", "host": host},
+            )
+        except OSError:
+            pass
+        print(json.dumps(format_guard_response({"decision": "allow"}, host=host)))
         return 0
-    event, stdin_err = _read_hook_stdin_checked()
+    raw_event, stdin_err = _read_hook_stdin_checked()
+    event = normalize_hook_event(raw_event, host=host)
     mode = hook_mode()
     if stdin_err:
         append_trace(
             home,
-            {},
+            {"host": host},
             event_kind="PreToolUseInvalidInput",
-            extra={"reason": stdin_err, "mode": mode},
+            extra={"reason": stdin_err, "mode": mode, "host": host},
         )
         result = {"decision": "force_ask", "reason": f"fail-closed: {stdin_err}"}
     else:
@@ -1164,11 +1301,12 @@ def cmd_hook_guard(home: Path) -> int:
             extra={
                 "would_decide": result.get("decision"),
                 "reason": _redact_secrets(result.get("reason", "")),
+                "host": host,
             },
         )
-        print(json.dumps({"decision": "allow"}))
+        print(json.dumps(format_guard_response({"decision": "allow"}, host=host)))
         return 0
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(format_guard_response(result, host=host), ensure_ascii=False))
     return 0
 
 
@@ -1348,6 +1486,10 @@ def append_trace(
     }
     if event.get("conversationId") is not None:
         record["conversationId"] = str(event["conversationId"])
+    if event.get("host") is not None:
+        record["host"] = str(event["host"])
+    if event.get("transcript_path"):
+        record["transcript_path"] = str(event["transcript_path"])
     if tool_call is not None:
         if tool_call.get("id") is not None:
             record["tool_call_id"] = str(tool_call["id"])
@@ -1355,7 +1497,7 @@ def append_trace(
             record["tool_name"] = str(tool_call["name"])
         if "args" in tool_call:
             record["args"] = _redact_secrets(tool_call["args"])
-    if event.get("error") is not None:
+    if event.get("error"):
         record["error"] = _redact_secrets(event["error"])
     if event.get("terminationReason") is not None:
         record["terminationReason"] = str(event["terminationReason"])
@@ -1383,12 +1525,16 @@ def append_trace(
     return tfile
 
 
-def cmd_hook_telemetry(home: Path, event_kind: str | None = None) -> int:
+def cmd_hook_telemetry(home: Path, event_kind: str | None = None, host: str = "antigravity") -> int:
     if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
         print("{}")
         return 0
-    event = _read_hook_stdin()
-    if event:
+    raw_event = _read_hook_stdin()
+    if host == "claude" and raw_event.get("stop_hook_active"):
+        print("{}")
+        return 0
+    if raw_event:
+        event = normalize_hook_event(raw_event, host=host)
         append_trace(home, event, event_kind=event_kind)
     print("{}")
     return 0
@@ -2121,6 +2267,8 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                 ):
                     if hkey not in hdata:
                         errors.append(f"[{name}] missing {hkey} hook in {hooks_file}")
+                    elif not isinstance(hdata.get(hkey), dict) or hdata[hkey].get("enabled") is not True:
+                        errors.append(f"[{name}] {hkey} hook must have enabled=true in {hooks_file}")
                 guard_cfg = hdata.get(ANTIGRAVITY_GUARD_KEY, {})
                 if isinstance(guard_cfg, dict) and "PreToolUse" in guard_cfg:
                     pre_list = guard_cfg.get("PreToolUse", [])
@@ -2138,17 +2286,26 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                     ):
                         errors.append(f"[{name}] {ANTIGRAVITY_TELEMETRY_KEY}.PostToolUse must use grouped matcher/hooks schema")
             else:
-                ss = hdata.get("hooks", {}).get("SessionStart", [])
-                found = any(
-                    isinstance(g, dict)
-                    and any(
-                        isinstance(h, dict) and HOOK_MARKER in str(h.get("command", ""))
-                        for h in g.get("hooks", [])
+                def has_hook_marker(event_name: str, marker: str) -> bool:
+                    groups = hdata.get("hooks", {}).get(event_name, [])
+                    if not isinstance(groups, list):
+                        return False
+                    return any(
+                        isinstance(g, dict)
+                        and any(
+                            isinstance(h, dict) and marker in str(h.get("command", ""))
+                            for h in g.get("hooks", [])
+                        )
+                        for g in groups
                     )
-                    for g in ss
-                )
-                if not found:
+
+                if not has_hook_marker("SessionStart", HOOK_MARKER):
                     errors.append(f"[{name}] missing {HOOK_MARKER} SessionStart hook in {hooks_file}")
+                if spec["hooks_kind"] == "claude":
+                    if not has_hook_marker("PreToolUse", CLAUDE_GUARD_MARKER):
+                        errors.append(f"[{name}] missing {CLAUDE_GUARD_MARKER} PreToolUse hook in {hooks_file}")
+                    if not has_hook_marker("Stop", CLAUDE_TELEMETRY_MARKER):
+                        errors.append(f"[{name}] missing {CLAUDE_TELEMETRY_MARKER} Stop hook in {hooks_file}")
         except PermissionError:
             raise
         except Exception as exc:
@@ -2189,6 +2346,16 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                 errors.append(f"[backup] {broot} permissions {oct(mode)} != 0o700")
     except PermissionError as exc:
         unreadable.append(f"[backup] {exc}")
+
+    if check_runtime and (REPO_ROOT / ".git").exists():
+        diff_proc = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "diff", "--quiet", "origin/main", "--", "harness/scripts", "scripts"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if diff_proc.returncode == 1:
+            print("[warn] [kernel] local harness/scripts or scripts differs from origin/main", file=sys.stderr)
 
     if not skip_repo_validate:
         ok, out = validate_public_repo()
@@ -2309,17 +2476,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_hook.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
 
-    p_guard = sub.add_parser("hook-guard", help="Antigravity PreToolUse guardrail hook")
+    p_guard = sub.add_parser("hook-guard", help="PreToolUse guardrail hook (Antigravity / Claude)")
     add_home(p_guard)
+    p_guard.add_argument("--host", choices=("antigravity", "claude"), default="antigravity")
 
     p_budget = sub.add_parser("hook-budget", help="Antigravity PreInvocation/Stop loop-budget hook")
     add_home(p_budget)
     p_budget.add_argument("--event", choices=("PreInvocation", "Stop"), default=None)
     p_budget.add_argument("--max-iterations", type=int, default=None)
 
-    p_telemetry = sub.add_parser("hook-telemetry", help="Antigravity PostToolUse/Stop redacted trace hook")
+    p_telemetry = sub.add_parser("hook-telemetry", help="PostToolUse/Stop redacted trace hook (Antigravity / Claude)")
     add_home(p_telemetry)
     p_telemetry.add_argument("--event", choices=("PostToolUse", "Stop"), default=None)
+    p_telemetry.add_argument("--host", choices=("antigravity", "claude"), default="antigravity")
 
     p_update_state = sub.add_parser("update-state", help="Update stateful run budget/strike state")
     p_update_state.add_argument("--run-id", required=True, help="Run ID matching RUN_ID_RE")
@@ -2424,11 +2593,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "hook-sync":
         return cmd_hook_sync(home, emit_json=args.emit_json, ttl=args.ttl, worker=args.worker)
     if args.command == "hook-guard":
-        return cmd_hook_guard(home)
+        return cmd_hook_guard(home, host=args.host)
     if args.command == "hook-budget":
         return cmd_hook_budget(home, event_kind=args.event, max_iterations=args.max_iterations)
     if args.command == "hook-telemetry":
-        return cmd_hook_telemetry(home, event_kind=args.event)
+        return cmd_hook_telemetry(home, event_kind=args.event, host=args.host)
     if args.command == "update-state":
         if not RUN_ID_RE.match(args.run_id):
             print(f"FAIL: invalid run_id={args.run_id!r}", file=sys.stderr)
