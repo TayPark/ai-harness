@@ -1848,6 +1848,185 @@ class HarnessHardeningTests(unittest.TestCase):
             self.assertTrue(harness._is_secret_path(Path(secret_name)), secret_name)
             self.assertIsNotNone(harness.SECRET_TEXT_RE.search(f"cat {secret_name}"), secret_name)
 
+    def test_p0_guard_bypass_protected_paths_audit_and_empty_error_filtered(self) -> None:
+        # 1. Bypass env & gate override commands require force_ask; AI_HARNESS_NO_SYNC is exempt
+        for cmd in (
+            "AI_HARNESS_NO_HOOKS=1 claude -p test",
+            "AI_HARNESS_HOOK_MODE=audit python3 foo.py",
+            "python3 scripts/check_test_gaming.py --allow-gate-edit",
+            "git commit -m 'msg\n\nGate-Edit: bypass'",
+        ):
+            res = harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"command": cmd}}})
+            self.assertEqual(res["decision"], "force_ask", cmd)
+
+        res_no_sync = harness.evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"command": "AI_HARNESS_NO_SYNC=1 pytest"}}}
+        )
+        self.assertEqual(res_no_sync["decision"], "allow")
+
+        # 2. Protected harness paths require force_ask on write tools, allow on read tools & unrelated repos
+        for protected in (
+            "harness/scripts/harness.py",
+            str(self.home / ".claude" / "settings.json"),
+            str(self.home / ".gemini" / "config" / "hooks.json"),
+        ):
+            res_w = harness.evaluate_pre_tool_use({"toolCall": {"name": "edit_file", "args": {"path": protected}}})
+            self.assertEqual(res_w["decision"], "force_ask", protected)
+            res_r = harness.evaluate_pre_tool_use({"toolCall": {"name": "read_file", "args": {"path": protected}}})
+            self.assertEqual(res_r["decision"], "allow", protected)
+
+        res_other_repo = harness.evaluate_pre_tool_use(
+            {"toolCall": {"name": "write_file", "args": {"path": "/tmp/other-project/scripts/helper.py"}}}
+        )
+        self.assertEqual(res_other_repo["decision"], "allow")
+
+        # Shell mutation targeting protected path vs read-only cat
+        res_shell_mut = harness.evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"command": "echo '{}' > hooks.json"}}}
+        )
+        self.assertEqual(res_shell_mut["decision"], "force_ask")
+        res_shell_read = harness.evaluate_pre_tool_use(
+            {"toolCall": {"name": "run_command", "args": {"command": "cat harness/scripts/harness.py"}}}
+        )
+        self.assertEqual(res_shell_read["decision"], "allow")
+
+        # 3. AI_HARNESS_NO_HOOKS=1 still allows but logs HookBypassAudit
+        env_off = {**os.environ, "AI_HARNESS_NO_HOOKS": "1"}
+        proc_off = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
+            input=json.dumps({"toolCall": {"name": "read_file", "args": {"path": ".env"}}}),
+            env=env_off,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_off.stdout)["decision"], "allow")
+        traces = [
+            json.loads(line)
+            for line in (harness.state_dir_for(self.home) / "traces.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        self.assertTrue(any(r.get("event") == "HookBypassAudit" for r in traces))
+
+        # 4. Empty error="" is omitted from traces.jsonl, non-empty error is preserved
+        harness.append_trace(self.home, {"conversationId": "c-empty", "error": ""})
+        harness.append_trace(self.home, {"conversationId": "c-err", "error": "boom"})
+        traces = [
+            json.loads(line)
+            for line in (harness.state_dir_for(self.home) / "traces.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        rec_empty = [r for r in traces if r.get("conversationId") == "c-empty"][-1]
+        rec_err = [r for r in traces if r.get("conversationId") == "c-err"][-1]
+        self.assertNotIn("error", rec_empty)
+        self.assertEqual(rec_err["error"], "boom")
+
+        # 5. doctor fails when an Antigravity hook has enabled=False
+        harness.cmd_sync(self.home, quiet=True)
+        ag_hooks = harness.host_specs(self.home)["gemini"]["hooks_file"]
+        hdata = json.loads(ag_hooks.read_text(encoding="utf-8"))
+        hdata[harness.ANTIGRAVITY_GUARD_KEY]["enabled"] = False
+        ag_hooks.write_text(json.dumps(hdata), encoding="utf-8")
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
+
+    def test_p1_claude_code_hook_adapter_and_merge(self) -> None:
+        claude_spec = harness.host_specs(self.home)["claude"]
+        claude_settings = claude_spec["hooks_file"]
+        claude_settings.parent.mkdir(parents=True, exist_ok=True)
+        # Seed a pre-existing user Stop hook to ensure merge preserves it
+        claude_settings.write_text(
+            json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo user-hook"}]}]}}),
+            encoding="utf-8",
+        )
+        harness.cmd_sync(self.home, quiet=True)
+        harness.cmd_sync(self.home, quiet=True)  # idempotent re-run
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+
+        data = json.loads(claude_settings.read_text(encoding="utf-8"))
+        hooks = data["hooks"]
+        self.assertEqual(len(hooks["SessionStart"]), 1)
+        self.assertEqual(len(hooks["PreToolUse"]), 1)
+        self.assertEqual(len(hooks["Stop"]), 2)  # user hook + ai-harness-telemetry
+
+        # Claude PreToolUse: allow -> {}, deny -> permissionDecision=deny, force_ask -> permissionDecision=ask
+        env_enforce = {k: v for k, v in os.environ.items() if k not in ("AI_HARNESS_NO_HOOKS", "AI_HARNESS_HOOK_MODE")}
+        env_enforce["AI_HARNESS_HOOK_MODE"] = "enforce"
+
+        proc_allow = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--host", "claude", "--home", str(self.home)],
+            input=json.dumps({"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "pytest"}}),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_allow.stdout), {})
+
+        proc_deny = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--host", "claude", "--home", str(self.home)],
+            input=json.dumps({"session_id": "s1", "tool_name": "Read", "tool_input": {"file_path": "/app/.env"}}),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        out_deny = json.loads(proc_deny.stdout)
+        self.assertEqual(out_deny["hookSpecificOutput"]["hookEventName"], "PreToolUse")
+        self.assertEqual(out_deny["hookSpecificOutput"]["permissionDecision"], "deny")
+
+        proc_ask = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--host", "claude", "--home", str(self.home)],
+            input=json.dumps(
+                {"session_id": "s1", "tool_name": "Edit", "tool_input": {"file_path": "harness/scripts/harness.py"}}
+            ),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        out_ask = json.loads(proc_ask.stdout)
+        self.assertEqual(out_ask["hookSpecificOutput"]["permissionDecision"], "ask")
+
+        # Claude Stop telemetry: records host + transcript_path; skips when stop_hook_active is true
+        proc_stop = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-telemetry", "--event", "Stop", "--host", "claude", "--home", str(self.home)],
+            input=json.dumps({"session_id": "s-claude-1", "transcript_path": "/tmp/s-claude-1.jsonl", "stop_hook_active": False}),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_stop.stdout), {})
+
+        proc_stop_active = subprocess.run(
+            [sys.executable, str(HARNESS_SCRIPT), "hook-telemetry", "--event", "Stop", "--host", "claude", "--home", str(self.home)],
+            input=json.dumps({"session_id": "s-claude-skip", "transcript_path": "/tmp/skip.jsonl", "stop_hook_active": True}),
+            env=env_enforce,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual(json.loads(proc_stop_active.stdout), {})
+
+        traces = [
+            json.loads(line)
+            for line in (harness.state_dir_for(self.home) / "traces.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        c_recs = [r for r in traces if r.get("conversationId") == "s-claude-1"]
+        self.assertEqual(len(c_recs), 1)
+        self.assertEqual(c_recs[0]["host"], "claude")
+        self.assertEqual(c_recs[0]["transcript_path"], "/tmp/s-claude-1.jsonl")
+        self.assertFalse(any(r.get("conversationId") == "s-claude-skip" for r in traces))
+
+        # doctor fails if Claude PreToolUse guard hook is removed
+        data["hooks"]["PreToolUse"] = []
+        claude_settings.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
+
 
 class _Denied:
     def is_file(self) -> bool:

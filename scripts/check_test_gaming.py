@@ -23,6 +23,14 @@ PROTECTED_GATE_FILES: frozenset[str] = frozenset(
     }
 )
 
+PROTECTED_GATE_PREFIXES: tuple[str, ...] = (
+    "harness/scripts/",
+    "scripts/",
+    "skills/evaluate-with-rubric/scripts/",
+    ".github/",
+    "tests/fixtures/",
+)
+
 SKIP_SCAN_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".py",
@@ -74,7 +82,22 @@ def is_python_test_file(path: str) -> bool:
 
 
 def is_protected_gate_file(path: str) -> bool:
-    return PurePosixPath(path).as_posix() in PROTECTED_GATE_FILES
+    posix = PurePosixPath(path).as_posix()
+    return posix in PROTECTED_GATE_FILES or posix.startswith(PROTECTED_GATE_PREFIXES)
+
+
+def count_trivial_asserts(source: str) -> list[int]:
+    """Return line numbers of trivial always-truthy constant assertions (e.g., assert True, assert 1)."""
+    tree = ast.parse(source)
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assert)
+            and isinstance(node.test, ast.Constant)
+            and bool(node.test.value) is True
+        ):
+            lines.append(getattr(node, "lineno", 1))
+    return sorted(lines)
 
 
 def count_tests_and_asserts(source: str) -> tuple[int, int]:
@@ -204,6 +227,21 @@ def check_test_file_metrics(
                 detail=f"Assertion count dropped from {base_asserts} to {new_asserts}",
             )
         )
+    if new_source is not None:
+        base_trivial = count_trivial_asserts(base_source)
+        new_trivial = count_trivial_asserts(new_source)
+        if len(new_trivial) > len(base_trivial):
+            findings.append(
+                Finding(
+                    rule="NO_TRIVIAL_ASSERT",
+                    file=path,
+                    line=new_trivial[-1],
+                    detail=(
+                        f"Trivial constant assertion count increased from {len(base_trivial)} "
+                        f"to {len(new_trivial)}"
+                    ),
+                )
+            )
     return findings
 
 
