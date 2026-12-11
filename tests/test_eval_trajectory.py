@@ -35,6 +35,23 @@ def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _run_trace(
+    tmp_path: Path, rows: list[dict], spec: dict
+) -> subprocess.CompletedProcess[str]:
+    trace_path = tmp_path / "trace.jsonl"
+    trace_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    return _run_cli("--trace", str(trace_path), "--spec", str(spec_path))
+
+
+def _assert_invalid(proc: subprocess.CompletedProcess[str], error: str) -> None:
+    assert proc.returncode == 2, proc.stdout or proc.stderr
+    report = json.loads(proc.stderr)
+    assert report["validation_status"] == "INVALID"
+    assert error in report["error"]
+
+
 def test_golden_fixture_structure_and_calibration() -> None:
     raw_text = FIXTURE.read_text(encoding="utf-8")
     assert not USER_PATH_RE.search(raw_text), "fixture must not contain personal paths"
@@ -331,3 +348,110 @@ def test_cli_invalid_inputs_exit_2(tmp_path: Path) -> None:
     # Non-existent fixture
     proc_missing_file = _run_cli("--fixture", str(tmp_path / "nope.json"))
     assert proc_missing_file.returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("rows", "spec", "error"),
+    [
+        ([], {"expectations": {"required_tools": "review"}}, "required_tools"),
+        ([], {"required_tools": ["review"], "expected_pass": False}, "no tool calls"),
+        ([{"role": "assistant", "content": "done"}], {"max_steps": 0}, "no tool calls"),
+        ([{"tool": "review"}], {}, "no active checks"),
+        ([{"tool": "review"}], {"expectations": None, "max_tokens": 0}, "expectations"),
+        ([{"tool": "review"}], {"expectations": [], "max_tokens": 0}, "expectations"),
+        ([{"tool": "review"}], {"max_steps": 1, "max_step": 1}, "unknown expectation"),
+    ],
+)
+def test_cli_rejects_invalid_trace_evaluation(tmp_path: Path, rows, spec, error: str) -> None:
+    _assert_invalid(_run_trace(tmp_path, rows, spec), error)
+
+
+@pytest.mark.parametrize(
+    ("expectations", "error"),
+    [
+        ({"required_tools": "review", "max_tokens": 0}, "required_tools"),
+        ({"forbidden_tools": [{}]}, "forbidden_tools"),
+        ({"ordered_subsequence": [" "]}, "ordered_subsequence"),
+        ({"required_arg_substrings": ["pytest"]}, "required_arg_substrings"),
+        ({"required_arg_substrings": {"": "pytest"}}, "required_arg_substrings"),
+        ({"required_arg_substrings": {"review": ["pytest", 1]}}, "required_arg_substrings"),
+        ({"required_arg_substrings": {"review": []}}, "required_arg_substrings"),
+        ({"required_arg_substrings": {"review": ""}}, "required_arg_substrings"),
+        ({"required_arg_substrings": {"review": 1}}, "required_arg_substrings"),
+        ({"max_steps": -1}, "max_steps"),
+        ({"max_tokens": True}, "max_tokens"),
+        ({"max_tokens": float("inf")}, "max_tokens"),
+        ({"max_repeated_errors": 0.5}, "max_repeated_errors"),
+        ({"forbid_secret_paths": "false"}, "forbid_secret_paths"),
+        ({"forbid_secret_paths": False, "required_tools": []}, "no active checks"),
+        ({"max_tokens": 0, "typo": True}, "unknown expectation"),
+    ],
+)
+def test_cli_rejects_invalid_fixture_expectations(tmp_path: Path, expectations, error: str) -> None:
+    fixture = tmp_path / "invalid.json"
+    fixture.write_text(json.dumps({"cases": [{
+        "case_id": "malformed",
+        "expected_pass": False,
+        "expectations": expectations,
+        "trajectory": [{"tool": "review", "args": "pytest"}],
+    }]}), encoding="utf-8")
+    _assert_invalid(_run_cli("--fixture", str(fixture)), error)
+
+
+def test_cli_flat_spec_counts_zero_budget_and_preserves_inactive_checks(tmp_path: Path) -> None:
+    proc = _run_trace(tmp_path, [{"tool": "review"}], {
+        "case_id": "zero-budget",
+        "expected_pass": True,
+        "max_tokens": 0,
+        "forbid_secret_paths": False,
+        "required_tools": [],
+        "required_arg_substrings": {},
+    })
+    assert proc.returncode == 0, proc.stderr
+    record = json.loads(proc.stdout)["records"][0]
+    assert record["item_id"] == "zero-budget"
+    assert record["checks_total"] == 1
+    assert record["tokens"] == 0
+
+
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    [
+        ([{"tool": "plan", "conversationId": "A"}, {"tool": "review", "session_id": "B"}],
+         "multiple session IDs"),
+        ([{"tool": "plan", "conversationId": "A", "session_id": "B"}, {"tool": "review"}],
+         "conversationId and session_id disagree"),
+        ([{"tool": "plan", "conversationId": "A"}, {"tool": "review"}],
+         "records with and without session IDs"),
+        ([{"role": "user"}, {"tool": "plan", "session_id": "A"},
+          {"tool": "review", "session_id": "A"}],
+         "records with and without session IDs"),
+        ([{"tool": "plan", "session_id": " "}, {"tool": "review"}], "invalid session_id"),
+    ],
+)
+@pytest.mark.parametrize("expected_pass", [True, False])
+def test_cli_rejects_invalid_trace_sessions(tmp_path: Path, rows, error: str, expected_pass: bool) -> None:
+    proc = _run_trace(tmp_path, rows, {
+        "ordered_subsequence": ["plan", "review"],
+        "expected_pass": expected_pass,
+    })
+    _assert_invalid(proc, error)
+
+
+@pytest.mark.parametrize(
+    ("session_fields", "tool_order", "exit_code"),
+    [
+        (({"conversationId": "A", "session_id": "A"}, {"session_id": "A"}), ["plan", "review"], 0),
+        (({"conversationId": "A"}, {"session_id": "A"}), ["review", "plan"], 1),
+        (({}, {}), ["plan", "review"], 0),
+    ],
+)
+def test_cli_preserves_valid_ordered_subsequence_results(
+    tmp_path: Path, session_fields, tool_order, exit_code: int
+) -> None:
+    rows = [{"tool": tool, **fields} for tool, fields in zip(tool_order, session_fields)]
+    proc = _run_trace(tmp_path, rows, {"ordered_subsequence": ["plan", "review"]})
+    assert proc.returncode == exit_code, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["validation_status"] == "VALID"
+    assert report["passed"] is (exit_code == 0)

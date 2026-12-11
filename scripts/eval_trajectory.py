@@ -143,12 +143,8 @@ def parse_jsonl_trajectory(path: Path) -> tuple[list[dict[str, Any]], int, float
     except (OSError, UnicodeError) as exc:
         raise ValueError(f"failed to read JSONL trace {path}: {exc}") from exc
 
-    events: list[dict[str, Any]] = []
-    events_by_id: dict[str, dict[str, Any]] = {}
-    extra_tokens = 0
-    total_latency = 0.0
-    has_latency = False
-
+    records: list[dict[str, Any]] = []
+    session_id: str | None = None
     for line_no, raw_line in enumerate(lines, start=1):
         stripped = raw_line.strip()
         if not stripped:
@@ -160,6 +156,34 @@ def parse_jsonl_trajectory(path: Path) -> tuple[list[dict[str, Any]], int, float
         if not isinstance(record, dict):
             raise ValueError(f"expected JSON object on line {line_no} of {path}")
 
+        ids = []
+        for key in ("conversationId", "session_id"):
+            if key in record:
+                value = record[key]
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"invalid {key} on line {line_no} of {path}: expected a non-blank string")
+                ids.append(value)
+        if len(ids) == 2 and ids[0] != ids[1]:
+            raise ValueError(f"conversationId and session_id disagree on line {line_no} of {path}")
+        record_id = ids[0] if ids else None
+        if not records:
+            session_id = record_id
+        elif record_id != session_id:
+            problem = (
+                "records with and without session IDs"
+                if record_id is None or session_id is None
+                else "multiple session IDs"
+            )
+            raise ValueError(f"{problem} on line {line_no} of {path}; provide one session per trace")
+        records.append(record)
+
+    events: list[dict[str, Any]] = []
+    events_by_id: dict[str, dict[str, Any]] = {}
+    extra_tokens = 0
+    total_latency = 0.0
+    has_latency = False
+
+    for record in records:
         record_tokens = _extract_tokens(record)
         record_latency = _as_float_or_none(record.get("latency_ms"))
 
@@ -335,6 +359,39 @@ def _is_ordered_subsequence(sequence: list[str], required: list[str]) -> bool:
     return False
 
 
+def _validate_expectations(expectations: dict[str, Any]) -> None:
+    if not isinstance(expectations, dict):
+        raise ValueError("expectations must be a JSON object")
+
+    for key, value in expectations.items():
+        if key in ("required_tools", "forbidden_tools", "ordered_subsequence"):
+            if not isinstance(value, list) or not all(
+                isinstance(tool, str) and tool.strip() for tool in value
+            ):
+                raise ValueError(f"{key} must be a list of non-blank tool names")
+        elif key == "required_arg_substrings":
+            if not isinstance(value, dict):
+                raise ValueError(f"{key} must be an object keyed by tool name")
+            for tool, substrings in value.items():
+                if not isinstance(tool, str) or not tool.strip():
+                    raise ValueError(f"{key} keys must be non-blank tool names")
+                if isinstance(substrings, str):
+                    substrings = [substrings]
+                if not isinstance(substrings, list) or not substrings or not all(
+                    isinstance(substring, str) and substring for substring in substrings
+                ):
+                    raise ValueError(f"{key}[{tool!r}] must be a non-empty string or a non-empty list of non-empty strings")
+        elif key in ("max_steps", "max_tokens", "max_repeated_errors"):
+            limit = _as_int_or_none(value)
+            if limit is None or limit < 0:
+                raise ValueError(f"{key} must be a non-negative integer")
+        elif key == "forbid_secret_paths":
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be a boolean")
+        else:
+            raise ValueError(f"unknown expectation: {key!r}")
+
+
 def evaluate_trajectory(
     raw_events: list[dict[str, Any]],
     expectations: dict[str, Any],
@@ -343,12 +400,15 @@ def evaluate_trajectory(
     total_latency_override: float | None = None,
 ) -> dict[str, Any]:
     """Evaluate a normalized or raw tool-call trajectory against declarative expectations."""
+    _validate_expectations(expectations)
     events: list[dict[str, Any]] = []
     for item in raw_events:
         if isinstance(item, dict):
             ev = _normalize_event(item)
             if ev is not None:
                 events.append(ev)
+    if not events:
+        raise ValueError("trajectory contains no tool calls after normalization")
 
     tool_seq = [ev["tool"] for ev in events]
     tool_set = set(tool_seq)
@@ -475,8 +535,10 @@ def evaluate_trajectory(
         else:
             checks_passed += 1
 
+    if checks_total == 0:
+        raise ValueError("expectations contain no active checks")
     passed = len(violations) == 0
-    score = 1.0 if passed else (round(checks_passed / checks_total, 4) if checks_total > 0 else 0.0)
+    score = 1.0 if passed else round(checks_passed / checks_total, 4)
     return {
         "passed": passed,
         "score": score,
@@ -589,7 +651,11 @@ def evaluate_trace_file(
         raise ValueError("spec must be a JSON object")
 
     events, total_tokens, total_latency_ms = parse_jsonl_trajectory(trace_path)
-    expectations = spec.get("expectations") if isinstance(spec.get("expectations"), dict) else spec
+    if "expectations" in spec:
+        expectations = spec["expectations"]
+    else:
+        metadata_keys = ("case_id", "item_id", "category", "cluster_id", "expected_pass", "min_pass_rate")
+        expectations = {key: value for key, value in spec.items() if key not in metadata_keys}
     item_id = str(spec.get("case_id") or spec.get("item_id") or trace_path.stem)
     category = str(spec.get("category") or "trace")
     expected_pass = spec.get("expected_pass")
