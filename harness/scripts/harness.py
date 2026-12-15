@@ -1022,6 +1022,73 @@ DESTRUCTIVE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 WRITE_TOOL_SUBSTRS = ("write", "edit", "replace", "patch", "delete", "remove", "create")
 SHELL_MUTATION_RE = re.compile(r"(?:>>?|\b(?:tee|rm|mv|cp|chmod|truncate)\b|\bsed\s+-i\b)")
+SQL_WRITE_RE = re.compile(
+    r"\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|DROP\s+(?:TABLE|DATABASE|SCHEMA|INDEX)|"
+    r"ALTER\s+TABLE|TRUNCATE\s+TABLE|MERGE\s+INTO|GRANT\s+|REVOKE\s+)\b",
+    re.I,
+)
+HTTP_WRITE_RE = re.compile(r"(?:-X|--request)\s*['\"]?(?:POST|PUT|PATCH|DELETE)\b", re.I)
+URL_HOST_RE = re.compile(r"https?://([A-Za-z0-9.-]+)")
+
+
+def load_read_only_policy(cwd: Path | None = None) -> dict[str, Any]:
+    """Load read-only collection policy and active project/env overrides."""
+    base = (cwd or Path.cwd()).resolve()
+    policy_file = base / ".ai-harness" / "read-only-policy.json"
+    file_cfg: dict[str, Any] = {}
+    if policy_file.is_file():
+        try:
+            loaded = load_json_file(policy_file)
+            if isinstance(loaded, dict):
+                file_cfg = loaded
+        except (OSError, ValueError):
+            file_cfg = {}
+
+    enabled = os.environ.get("AI_HARNESS_READ_ONLY") == "1" or file_cfg.get("mode") == "read_only"
+    active_scopes: set[str] = set()
+    allow_http_post_hosts: set[str] = set()
+    allow_write_tools: set[str] = set()
+    reasons: list[str] = []
+
+    ov = file_cfg.get("override")
+    if isinstance(ov, dict) and ov.get("reason"):
+        expires_on = str(ov.get("expires_on") or "").strip()
+        today = datetime.date.today().isoformat()
+        valid_expiry = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires_on)) and expires_on >= today
+        if valid_expiry:
+            for s in ov.get("scopes") or []:
+                if isinstance(s, str) and s.strip():
+                    active_scopes.add(s.strip())
+            for h in ov.get("allow_http_post_hosts") or []:
+                if isinstance(h, str) and h.strip():
+                    allow_http_post_hosts.add(h.strip().lower())
+            for t in ov.get("allow_write_tools") or []:
+                if isinstance(t, str) and t.strip():
+                    allow_write_tools.add(t.strip().lower())
+            reasons.append(str(ov["reason"]).strip())
+
+    env_ov = os.environ.get("AI_HARNESS_RO_OVERRIDE", "").strip()
+    if env_ov:
+        for item in env_ov.split(","):
+            token = item.strip()
+            if not token:
+                continue
+            if ":" in token:
+                scope, reason = token.split(":", 1)
+                if scope.strip():
+                    active_scopes.add(scope.strip())
+                if reason.strip():
+                    reasons.append(reason.strip())
+            else:
+                active_scopes.add(token)
+
+    return {
+        "enabled": enabled,
+        "scopes": sorted(active_scopes),
+        "allow_http_post_hosts": sorted(allow_http_post_hosts),
+        "allow_write_tools": sorted(allow_write_tools),
+        "reason": "; ".join(reasons),
+    }
 PROTECTED_SCRIPT_NAMES = frozenset(
     {
         "check_test_gaming.py",
@@ -1210,7 +1277,7 @@ def _tokenize_command(cmd_str: str) -> list[str]:
         return cmd_str.split()
 
 
-def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
+def evaluate_pre_tool_use(event: dict[str, Any], cwd: Path | None = None) -> dict[str, Any]:
     model_name = event.get("modelName")
     if isinstance(model_name, str) and _is_banned_model(model_name):
         return {"decision": "deny", "reason": f"banned model '{BANNED_GEMINI_MODEL_SUBSTR}' blocked"}
@@ -1222,7 +1289,17 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
     if not args and isinstance(event.get("args"), dict):
         args = event["args"]
 
+    ro_policy = load_read_only_policy(cwd=cwd)
+    override_applied: str | None = None
+
     force_ask_reason: str | None = None
+    if ro_policy["enabled"] and is_write:
+        if "write_tools" in ro_policy["scopes"] or tool_name.lower() in ro_policy["allow_write_tools"]:
+            override_applied = f"write_tool:{tool_name} ({ro_policy['reason'] or 'override'})"
+            force_ask_reason = f"read-only override requires confirmation for {tool_name}"
+        else:
+            return {"decision": "deny", "reason": f"read-only mode: write tool '{tool_name}' blocked"}
+
     for key, val in _iter_arg_leaves(args):
         kl = key.lower()
         if "model" in kl and _is_banned_model(val):
@@ -1244,6 +1321,18 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
             if m_secret:
                 return {"decision": "deny", "reason": f"secret path access blocked: {m_secret.group(0)}"}
             has_shell_mutation = bool(SHELL_MUTATION_RE.search(val))
+            if ro_policy["enabled"]:
+                if SQL_WRITE_RE.search(val) or has_shell_mutation:
+                    return {"decision": "deny", "reason": "read-only mode: mutating command blocked"}
+                if HTTP_WRITE_RE.search(val):
+                    hosts = {h.lower() for h in URL_HOST_RE.findall(val)}
+                    allowed_hosts = set(ro_policy["allow_http_post_hosts"])
+                    if "http_post_read" in ro_policy["scopes"] and (not allowed_hosts or hosts.issubset(allowed_hosts) and bool(hosts)):
+                        override_applied = f"http_post_read ({ro_policy['reason'] or 'override'})"
+                        if force_ask_reason is None:
+                            force_ask_reason = "read-only override requires confirmation for HTTP write method"
+                    else:
+                        return {"decision": "deny", "reason": "read-only mode: HTTP write method blocked"}
             for tok in [t for part in _tokenize_command(val) for t in SHELL_SPLIT_RE.split(part)]:
                 cleaned = tok
                 if not cleaned:
@@ -1266,7 +1355,10 @@ def evaluate_pre_tool_use(event: dict[str, Any]) -> dict[str, Any]:
                         break
 
     if force_ask_reason is not None:
-        return {"decision": "force_ask", "reason": force_ask_reason}
+        out: dict[str, Any] = {"decision": "force_ask", "reason": force_ask_reason}
+        if override_applied:
+            out["override_applied"] = override_applied
+        return out
     return {"decision": "allow"}
 
 
@@ -1296,6 +1388,13 @@ def cmd_hook_guard(home: Path, host: str = "antigravity") -> int:
         result = {"decision": "force_ask", "reason": f"fail-closed: {stdin_err}"}
     else:
         result = evaluate_pre_tool_use(event)
+    if result.get("override_applied"):
+        append_trace(
+            home,
+            event,
+            event_kind="ReadOnlyOverrideAudit",
+            extra={"override": result["override_applied"], "host": host},
+        )
     if mode != "enforce" and result.get("decision") != "allow":
         append_trace(
             home,
