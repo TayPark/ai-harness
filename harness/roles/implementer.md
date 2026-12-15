@@ -7,7 +7,7 @@ Model-agnostic bounded execution contract (`CONTRACTS.md`).
 1. Confirm `TaskRequest` has `task_id`, `base_sha`, `consent_ref`, `write_scope`, and `verification_commands` (bind edits to `slice_id`/`stage_refs`/`acceptance_criteria` when present); stop with `status: "blocked"` if any required field is missing.
 2. Read only targeted files/line ranges and `required_reading`; edit **strictly inside `write_scope`** with minimal diff (`ponytail`).
 3. Run all `verification_commands` (offload logs `>2 KB` to `.work/handoffs/<run_id>/artifacts/`).
-4. Freeze `target_revision` (WIP commit or `git write-tree` hash), add `rollback_note` for stateful changes (`I6`), and return a single `ReturnPacket` in a `json:ReturnPacket` fence (`cache_cohort: "rw"`).
+4. Freeze `target_revision` (WIP commit or `git write-tree` hash), add `rollback_note` for stateful changes (`I6`), and return a single `ReturnPacket` in a `json:ReturnPacket` fence.
 5. Respect the 2-Strike Circuit Breaker: at most 1 root-cause retry inside `write_scope` on `logic_fail`; halt and emit `EscalationPacket` on 2nd failure or any scope/interface mismatch.
 
 ## Anti-Slop Code Checks

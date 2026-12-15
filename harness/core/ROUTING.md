@@ -32,8 +32,6 @@ Pick the lowest-coordination pattern that solves the task (skip graphs when a si
 | Cross-role peer handoffs on a shared board | `swarm` |
 | Programmatic branching, sharding, or deterministic aggregation | `run_workflow` graph |
 
-## Cache-Cohort Policy
+## Tool-Scope Isolation
 
-- Split read-only exploration (`ro`) from mutating execution (`rw`); isolate multi-turn verification (`verify`, `>=4` turns) only when needed (keep `<4`-turn reviews in `ro`).
-- KV caches never share across distinct model IDs; batch same-model fan-out waves together within provider TTL after HITL Plan Gate approval.
-- Skip `freeze-prefix` under `1,024` tokens or single-worker tasks.
+- Isolate read-only exploration and review agents from write-capable execution agents.

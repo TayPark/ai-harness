@@ -573,6 +573,10 @@ def build_root_instruction(spec: dict[str, Any], home: Path) -> str:
     return render_template(combined, home, spec["roles_dir"])
 
 
+def _telemetry_enabled() -> bool:
+    return os.environ.get("AI_HARNESS_TELEMETRY") == "1"
+
+
 def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
     hooks_file: Path = spec["hooks_file"]
     kind: str = spec["hooks_kind"]
@@ -630,28 +634,31 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
                 }
             ],
         }
-        data[ANTIGRAVITY_TELEMETRY_KEY] = {
-            "enabled": True,
-            "PostToolUse": [
-                {
-                    "matcher": ".*",
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": telemetry_post_cmd,
-                            "timeout": 5,
-                        }
-                    ],
-                }
-            ],
-            "Stop": [
-                {
-                    "type": "command",
-                    "command": telemetry_stop_cmd,
-                    "timeout": 5,
-                }
-            ],
-        }
+        if _telemetry_enabled():
+            data[ANTIGRAVITY_TELEMETRY_KEY] = {
+                "enabled": True,
+                "PostToolUse": [
+                    {
+                        "matcher": ".*",
+                        "hooks": [
+                            {
+                                "type": "command",
+                                "command": telemetry_post_cmd,
+                                "timeout": 5,
+                            }
+                        ],
+                    }
+                ],
+                "Stop": [
+                    {
+                        "command": telemetry_stop_cmd,
+                        "timeout": 5,
+                        "type": "command",
+                    }
+                ],
+            }
+        else:
+            data.pop(ANTIGRAVITY_TELEMETRY_KEY, None)
         atomic_write_json(hooks_file, data)
         return
 
@@ -710,19 +717,35 @@ def merge_host_hook(spec: dict[str, Any], home: Path) -> None:
                 ],
             },
         )
-        upsert_hook_group(
-            "Stop",
-            CLAUDE_TELEMETRY_MARKER,
-            {
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": telemetry_stop_cmd,
-                        "timeout": 5,
-                    }
-                ],
-            },
-        )
+        if _telemetry_enabled():
+            upsert_hook_group(
+                "Stop",
+                CLAUDE_TELEMETRY_MARKER,
+                {
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": telemetry_stop_cmd,
+                            "timeout": 5,
+                        }
+                    ],
+                },
+            )
+        else:
+            stop_groups = hooks_obj.get("Stop")
+            if isinstance(stop_groups, list):
+                hooks_obj["Stop"] = [
+                    g
+                    for g in stop_groups
+                    if not (
+                        isinstance(g, dict)
+                        and isinstance(g.get("hooks"), list)
+                        and any(
+                            isinstance(h, dict) and CLAUDE_TELEMETRY_MARKER in str(h.get("command", ""))
+                            for h in g["hooks"]
+                        )
+                    )
+                ]
 
     atomic_write_json(hooks_file, data)
 
@@ -1754,7 +1777,7 @@ def append_trace(
 
 
 def cmd_hook_telemetry(home: Path, event_kind: str | None = None, host: str = "antigravity") -> int:
-    if os.environ.get("AI_HARNESS_NO_HOOKS") == "1":
+    if os.environ.get("AI_HARNESS_NO_HOOKS") == "1" or not _telemetry_enabled():
         print("{}")
         return 0
     raw_event = _read_hook_stdin()
@@ -2487,12 +2510,14 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
         try:
             hdata = load_json_file(hooks_file)
             if spec["hooks_kind"] == "antigravity":
-                for hkey in (
+                expected_keys = [
                     ANTIGRAVITY_HOOK_KEY,
                     ANTIGRAVITY_GUARD_KEY,
                     ANTIGRAVITY_BUDGET_KEY,
-                    ANTIGRAVITY_TELEMETRY_KEY,
-                ):
+                ]
+                if _telemetry_enabled():
+                    expected_keys.append(ANTIGRAVITY_TELEMETRY_KEY)
+                for hkey in expected_keys:
                     if hkey not in hdata:
                         errors.append(f"[{name}] missing {hkey} hook in {hooks_file}")
                     elif not isinstance(hdata.get(hkey), dict) or hdata[hkey].get("enabled") is not True:
@@ -2505,14 +2530,15 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                         for g in pre_list
                     ):
                         errors.append(f"[{name}] {ANTIGRAVITY_GUARD_KEY}.PreToolUse must use grouped matcher/hooks schema")
-                tel_cfg = hdata.get(ANTIGRAVITY_TELEMETRY_KEY, {})
-                if isinstance(tel_cfg, dict) and "PostToolUse" in tel_cfg:
-                    post_list = tel_cfg.get("PostToolUse", [])
-                    if not isinstance(post_list, list) or not any(
-                        isinstance(g, dict) and "matcher" in g and isinstance(g.get("hooks"), list)
-                        for g in post_list
-                    ):
-                        errors.append(f"[{name}] {ANTIGRAVITY_TELEMETRY_KEY}.PostToolUse must use grouped matcher/hooks schema")
+                if _telemetry_enabled():
+                    tel_cfg = hdata.get(ANTIGRAVITY_TELEMETRY_KEY, {})
+                    if isinstance(tel_cfg, dict) and "PostToolUse" in tel_cfg:
+                        post_list = tel_cfg.get("PostToolUse", [])
+                        if not isinstance(post_list, list) or not any(
+                            isinstance(g, dict) and "matcher" in g and isinstance(g.get("hooks"), list)
+                            for g in post_list
+                        ):
+                            errors.append(f"[{name}] {ANTIGRAVITY_TELEMETRY_KEY}.PostToolUse must use grouped matcher/hooks schema")
             else:
                 def has_hook_marker(event_name: str, marker: str) -> bool:
                     groups = hdata.get("hooks", {}).get(event_name, [])
@@ -2532,7 +2558,7 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                 if spec["hooks_kind"] == "claude":
                     if not has_hook_marker("PreToolUse", CLAUDE_GUARD_MARKER):
                         errors.append(f"[{name}] missing {CLAUDE_GUARD_MARKER} PreToolUse hook in {hooks_file}")
-                    if not has_hook_marker("Stop", CLAUDE_TELEMETRY_MARKER):
+                    if _telemetry_enabled() and not has_hook_marker("Stop", CLAUDE_TELEMETRY_MARKER):
                         errors.append(f"[{name}] missing {CLAUDE_TELEMETRY_MARKER} Stop hook in {hooks_file}")
         except PermissionError:
             raise

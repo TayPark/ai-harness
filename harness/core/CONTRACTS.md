@@ -1,6 +1,6 @@
 # Inter-Agent Communication Protocol and Contracts
 
-Canonical schemas, key-tier ordering, artifact SHA-256 verification, `write_scope` enforcement, 2-strike/budget state checks, and runtime hooks live in `harness/scripts/harness.py` (`PACKET_SPECS`, `PACKET_KEY_TIERS`, `validate-packet`, `check-scope`, `freeze-prefix`, `update-state`, `hook-guard`, `hook-budget`, `hook-telemetry`).
+Canonical schemas, key-tier ordering, artifact SHA-256 verification, `write_scope` enforcement, 2-strike/budget state checks, and runtime hooks live in `harness/scripts/harness.py` (`PACKET_SPECS`, `PACKET_KEY_TIERS`, `validate-packet`, `check-scope`, `update-state`, `hook-guard`, `hook-budget`, `hook-telemetry`).
 
 ## 2-Layer File-Backed Transport
 
@@ -24,13 +24,3 @@ Map SDD planning IDs 1:1 to harness `stage_refs` (`(REQ|PLAN|IMPL|VER|OP|SEC)-NN
 - `logic_fail`: Strike 1 allows at most 1 root-cause retry inside `write_scope`; Strike 2 halts immediately, preserves/stashes uncommitted state, and emits `EscalationPacket` (never reset strikes by spawning a replacement worker).
 - `env_blocked` / `consent_required`: Does not consume a strike; halt immediately for HITL resolution.
 - `scope_violation` / `interface_mismatch`: Halt immediately and escalate without retry.
-
-## Prompt Cache Prefix Contract
-
-Share KV prefixes across same-model fan-out by keeping Layers 1-3 byte-identical from token 0:
-1. **Layer 1**: Fixed cohort tool definitions.
-2. **Layer 2**: Common immutable system instructions (no timestamps, retry counts, or agent IDs).
-3. **Layer 3**: Frozen append-only `shared_prefix_ref` via `harness.py freeze-prefix` (re-freeze as new version instead of mutating in place).
-4. **Layer 4**: Late-bound role instructions, task objective, and volatile diffs/logs after the cache breakpoint.
-
-Set `cache_cohort: "none"` for 1-turn calls. Never fabricate `cache_metrics`; normalize `input_tokens` to total prompt input (`uncached + cached_read + cache_write`). OpenAI `prompt_tokens` already includes cached tokens; Anthropic `input_tokens` excludes cache reads and writes.

@@ -632,16 +632,16 @@ class HarnessLifecycleTests(unittest.TestCase):
         hooks_path = self.home / ".gemini" / "config" / "hooks.json"
         hdata = json.loads(hooks_path.read_text(encoding="utf-8"))
 
-        # Existing user hooks preserved + all 4 managed keys registered
+        # Existing user hooks preserved + 3 managed keys registered (telemetry is opt-in)
         for key in (
             "moshi-hook",
             "orca-status",
             harness.ANTIGRAVITY_HOOK_KEY,
             harness.ANTIGRAVITY_GUARD_KEY,
             harness.ANTIGRAVITY_BUDGET_KEY,
-            harness.ANTIGRAVITY_TELEMETRY_KEY,
         ):
             self.assertIn(key, hdata)
+        self.assertNotIn(harness.ANTIGRAVITY_TELEMETRY_KEY, hdata)
 
         # Flat handler lists: SessionStart, PreInvocation, Stop
         sync_ss = hdata[harness.ANTIGRAVITY_HOOK_KEY]["SessionStart"]
@@ -656,22 +656,36 @@ class HarnessLifecycleTests(unittest.TestCase):
         self.assertNotIn("matcher", budget_pre[0])
         self.assertNotIn("matcher", budget_stop[0])
 
-        tel_stop = hdata[harness.ANTIGRAVITY_TELEMETRY_KEY]["Stop"]
-        self.assertEqual(tel_stop[0]["type"], "command")
-        self.assertNotIn("matcher", tel_stop[0])
-
-        # Grouped matcher/hooks schema: PreToolUse, PostToolUse
+        # Grouped matcher/hooks schema: PreToolUse
         guard_pre = hdata[harness.ANTIGRAVITY_GUARD_KEY]["PreToolUse"]
         self.assertEqual(guard_pre[0]["matcher"], ".*")
         self.assertEqual(guard_pre[0]["hooks"][0]["type"], "command")
         self.assertIn("hook-guard", guard_pre[0]["hooks"][0]["command"])
 
-        tel_post = hdata[harness.ANTIGRAVITY_TELEMETRY_KEY]["PostToolUse"]
-        self.assertEqual(tel_post[0]["matcher"], ".*")
-        self.assertEqual(tel_post[0]["hooks"][0]["type"], "command")
-        self.assertIn("hook-telemetry", tel_post[0]["hooks"][0]["command"])
-
         self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+
+        # Opt-in AI_HARNESS_TELEMETRY=1 registers telemetry hook and passes doctor
+        prev_tel = os.environ.get("AI_HARNESS_TELEMETRY")
+        os.environ["AI_HARNESS_TELEMETRY"] = "1"
+        try:
+            harness.cmd_sync(self.home, quiet=True)
+            hdata_tel = json.loads(hooks_path.read_text(encoding="utf-8"))
+            self.assertIn(harness.ANTIGRAVITY_TELEMETRY_KEY, hdata_tel)
+            tel_stop = hdata_tel[harness.ANTIGRAVITY_TELEMETRY_KEY]["Stop"]
+            self.assertEqual(tel_stop[0]["type"], "command")
+            tel_post = hdata_tel[harness.ANTIGRAVITY_TELEMETRY_KEY]["PostToolUse"]
+            self.assertEqual(tel_post[0]["matcher"], ".*")
+            self.assertIn("hook-telemetry", tel_post[0]["hooks"][0]["command"])
+            self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+        finally:
+            if prev_tel is None:
+                os.environ.pop("AI_HARNESS_TELEMETRY", None)
+            else:
+                os.environ["AI_HARNESS_TELEMETRY"] = prev_tel
+        # Re-syncing without AI_HARNESS_TELEMETRY=1 removes stale telemetry hook
+        harness.cmd_sync(self.home, quiet=True)
+        hdata_cleaned = json.loads(hooks_path.read_text(encoding="utf-8"))
+        self.assertNotIn(harness.ANTIGRAVITY_TELEMETRY_KEY, hdata_cleaned)
 
         # Corrupting PreToolUse to flat schema fails doctor
         hdata[harness.ANTIGRAVITY_GUARD_KEY]["PreToolUse"] = [{"type": "command", "command": "echo bad"}]
@@ -868,9 +882,11 @@ class HarnessLifecycleTests(unittest.TestCase):
             },
             "error": "failed with sk-abcdef1234567890",
         }
+        env_tel = {**os.environ, "AI_HARNESS_TELEMETRY": "1"}
         proc_post = subprocess.run(
             [sys.executable, str(HARNESS_SCRIPT), "hook-telemetry", "--event", "PostToolUse", "--home", str(self.home)],
             input=json.dumps(post_event),
+            env=env_tel,
             capture_output=True,
             text=True,
             timeout=5,
@@ -886,6 +902,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         proc_stop = subprocess.run(
             [sys.executable, str(HARNESS_SCRIPT), "hook-telemetry", "--event", "Stop", "--home", str(self.home)],
             input=json.dumps(stop_event),
+            env=env_tel,
             capture_output=True,
             text=True,
             timeout=5,
@@ -1945,11 +1962,12 @@ class HarnessHardeningTests(unittest.TestCase):
         hooks = data["hooks"]
         self.assertEqual(len(hooks["SessionStart"]), 1)
         self.assertEqual(len(hooks["PreToolUse"]), 1)
-        self.assertEqual(len(hooks["Stop"]), 2)  # user hook + ai-harness-telemetry
+        self.assertEqual(len(hooks["Stop"]), 1)  # user hook only (telemetry is opt-in)
 
         # Claude PreToolUse: allow -> {}, deny -> permissionDecision=deny, force_ask -> permissionDecision=ask
         env_enforce = {k: v for k, v in os.environ.items() if k not in ("AI_HARNESS_NO_HOOKS", "AI_HARNESS_HOOK_MODE")}
         env_enforce["AI_HARNESS_HOOK_MODE"] = "enforce"
+        env_enforce["AI_HARNESS_TELEMETRY"] = "1"
 
         proc_allow = subprocess.run(
             [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--host", "claude", "--home", str(self.home)],
