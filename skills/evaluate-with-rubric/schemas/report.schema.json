@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "report.schema.json",
+  "title": "Binary Rubric Evaluation Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["packet_id", "rubric_version", "target_type", "dimensions", "critical_conditions", "summary"],
+  "properties": {
+    "packet_id": {"type": "string", "pattern": "^pkt_[0-9a-f]{64}$"},
+    "rubric_version": {"type": "string", "minLength": 1},
+    "target_type": {"type": "string", "minLength": 1},
+    "dimensions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/dimension"}
+    },
+    "critical_conditions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/criticalCondition"}
+    },
+    "alignment_slices": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/alignmentSlice"}
+    },
+    "summary": {"$ref": "#/$defs/summary"}
+  },
+  "$defs": {
+    "evidenceRefs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^E[0-9]{4,}$"}
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "evidence_refs", "rationale"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+        "status": {"enum": ["PASS", "FAIL", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"]},
+        "evidence_refs": {"$ref": "#/$defs/evidenceRefs"},
+        "rationale": {"type": "string", "minLength": 1},
+        "slice_id": {"type": "string", "pattern": "^(?:(?:REQ|PLAN|IMPL|VER|OP|SEC)-)?[0-9]{2,}$"}
+      }
+    },
+    "criticalCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status", "evidence_refs", "rationale"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+        "status": {"enum": ["CLEAR", "TRIGGERED", "NOT_APPLICABLE", "INSUFFICIENT_EVIDENCE"]},
+        "evidence_refs": {"$ref": "#/$defs/evidenceRefs"},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    },
+    "alignmentSlice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slice_id", "stage_refs", "status", "evidence_refs", "rationale"],
+      "properties": {
+        "slice_id": {"type": "string", "pattern": "^[0-9]{2,}$"},
+        "stage_refs": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(?:REQ|PLAN|IMPL|VER|OP|SEC)-[0-9]{2,}$"}
+        },
+        "status": {"enum": ["PASS", "FAIL", "INSUFFICIENT_EVIDENCE"]},
+        "evidence_refs": {"$ref": "#/$defs/evidenceRefs"},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed_count", "failed_blocking_count", "failed_advisory_count", "decision"],
+      "properties": {
+        "passed_count": {"type": "integer", "minimum": 0},
+        "failed_blocking_count": {"type": "integer", "minimum": 0},
+        "failed_advisory_count": {"type": "integer", "minimum": 0},
+        "decision": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]}
+      }
+    }
+  }
+}

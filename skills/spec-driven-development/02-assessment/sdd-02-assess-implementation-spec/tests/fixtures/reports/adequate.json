@@ -1,0 +1,354 @@
+{
+  "skill_version": "1.0.0",
+  "rubric_version": "2.0.0",
+  "assessment_id": "adequate-prompt",
+  "input": {
+    "source_id": "adequate-prompt",
+    "source_hash": "b6bfa821fccab9e3301f81a98fd463c0fd3633eccf18063d13ace64a95d1f4ce",
+    "mode": "ASSESS",
+    "source_usable": true
+  },
+  "policy": {
+    "blocking_dimensions": [
+      "clarity",
+      "completeness",
+      "decomposition",
+      "interface_contracts",
+      "implementability",
+      "testability",
+      "reproducibility",
+      "agent_executability"
+    ]
+  },
+  "requirements": [
+    {
+      "requirement_id": "R-001",
+      "description": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+      "category": "functional",
+      "provenance": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "status": "EXPLICIT",
+      "priority": "evaluator: primary",
+      "related_component_ids": [],
+      "acceptance_criteria_ids": [],
+      "dependencies": []
+    }
+  ],
+  "dimensions": [
+    {
+      "dimension_id": "clarity",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [],
+      "failure_risks": [],
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
+    },
+    {
+      "dimension_id": "completeness",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for completeness"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify completeness with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "completeness failed pass_boundary (prior score 3/5)"
+      ]
+    },
+    {
+      "dimension_id": "decomposition",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for decomposition"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify decomposition with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "decomposition failed pass_boundary (prior score 3/5)"
+      ]
+    },
+    {
+      "dimension_id": "interface_contracts",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for interface_contracts"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify interface_contracts with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "interface_contracts failed pass_boundary (prior score 3/5)"
+      ]
+    },
+    {
+      "dimension_id": "implementability",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [],
+      "failure_risks": [],
+      "recommended_changes": [],
+      "severity": "BLOCKING",
+      "verdict": "PASS",
+      "boundary_violations": []
+    },
+    {
+      "dimension_id": "testability",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for testability"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify testability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "testability failed pass_boundary (prior score 3/5)"
+      ]
+    },
+    {
+      "dimension_id": "reproducibility",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for reproducibility"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify reproducibility with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reproducibility failed pass_boundary (prior score 2/5)"
+      ]
+    },
+    {
+      "dimension_id": "reliability",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for reliability"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify reliability with executable acceptance evidence"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "reliability failed pass_boundary (prior score 1/5)"
+      ]
+    },
+    {
+      "dimension_id": "observability",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for observability"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify observability with executable acceptance evidence"
+      ],
+      "severity": "ADVISORY",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "observability failed pass_boundary (prior score 1/5)"
+      ]
+    },
+    {
+      "dimension_id": "agent_executability",
+      "evidence": [
+        {
+          "quote": "Implement a Python 3.11 CLI that counts input lines. The parser accepts UTF-8 text and returns an integer. Acceptance: two lines produce 2. The CLI prints the result. Owner: CLI engineer. Remaining error behavior and environment pinning need decisions.",
+          "location": "line 1",
+          "gap": null
+        }
+      ],
+      "evidence_gaps": [
+        "Critical details absent or incomplete for agent_executability"
+      ],
+      "failure_risks": [
+        "Implementation requires unconfirmed choices"
+      ],
+      "recommended_changes": [
+        "Specify agent_executability with executable acceptance evidence"
+      ],
+      "severity": "BLOCKING",
+      "verdict": "FAIL",
+      "boundary_violations": [
+        "agent_executability failed pass_boundary (prior score 2/5)"
+      ]
+    }
+  ],
+  "components": [],
+  "integration_gaps": [],
+  "findings": [
+    {
+      "finding_id": "F-001",
+      "severity": "HIGH",
+      "dimension_id": "interface_contracts",
+      "requirement_ids": [
+        "R-001"
+      ],
+      "component_ids": [],
+      "evidence": [
+        {
+          "quote": null,
+          "location": "entire source",
+          "gap": "No complete critical input/output and error contract"
+        }
+      ],
+      "impact": "Independent implementation cannot verify compatible behavior",
+      "remediation": "Define types, errors and objective system acceptance",
+      "verification": "Run positive and negative end-to-end fixtures",
+      "resolved": false,
+      "external_decision": false
+    }
+  ],
+  "critical_blockers": [],
+  "recommendations": [
+    {
+      "recommendation_id": "REC-001",
+      "finding_ids": [
+        "F-001"
+      ],
+      "mandatory": true,
+      "priority": 1,
+      "change": "Resolve interface and acceptance gaps",
+      "verification": "Review contract and execute specified fixtures"
+    }
+  ],
+  "acceptance_gates": {
+    "all_blocking_dimensions": false,
+    "interface_contracts": false,
+    "testability": false,
+    "reproducibility": false,
+    "critical_blockers": true,
+    "component_readiness": true
+  },
+  "reviewer_disagreements": [],
+  "status": "NEEDS_REVISION",
+  "reassessment": null,
+  "run_metadata": {
+    "available_capabilities": [
+      "filesystem",
+      "shell"
+    ],
+    "used_capabilities": [
+      "filesystem"
+    ],
+    "subagents_used": false,
+    "independent_review": false,
+    "reviewers": [],
+    "model_id": "host model identity unavailable",
+    "model_configuration": "unavailable",
+    "executed_commands": [],
+    "unverified_checks": [
+      "single assessment; semantic scores not repeatability-tested"
+    ],
+    "repeated_scores": [],
+    "observed_variance": null
+  },
+  "validation": {
+    "executed": false,
+    "passed": [],
+    "failed": [],
+    "unverified": [
+      "validator not yet run"
+    ]
+  },
+  "gate_name": "SPECIFICATION_ASSESSMENT",
+  "input_hash": "b6bfa821fccab9e3301f81a98fd463c0fd3633eccf18063d13ace64a95d1f4ce",
+  "hash_method": "stdlib-json-v1-no-report_hash",
+  "report_hash": "66bff2d979bdbbb302f91ba8abf7c5e27d9e88c0dec978a5d2d2bfe0998072f9",
+  "summary_counts": {
+    "passed_count": 2,
+    "failed_blocking_count": 6,
+    "failed_advisory_count": 2
+  }
+}

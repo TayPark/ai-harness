@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "skills": [
+    {
+      "name": "caveman",
+      "sha": "e74a11ccdb38b98d15c9f9545787c907dd15f0ab",
+      "repo_url": "https://github.com/JuliusBrussee/caveman.git",
+      "ref": "main",
+      "subpath": "skills/caveman",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "ponytail",
+      "sha": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "repo_url": "https://github.com/DietrichGebert/ponytail.git",
+      "ref": "main",
+      "subpath": "skills/ponytail",
+      "license": "MIT"
+    },
+    {
+      "name": "socratic-tutor",
+      "sha": "469868f4489cbdbe178c775a0af05bb6bef63689",
+      "repo_url": "https://github.com/janestreet/agent_skills.git",
+      "ref": "master",
+      "subpath": "socratic-tutor",
+      "license": "MIT"
+    }
+  ]
+}
