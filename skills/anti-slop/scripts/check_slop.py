@@ -147,6 +147,14 @@ KO_TRANSLATIONESE_RULES: list[tuple[str, re.Pattern[str], str]] = [
         "med",
     ),
     ("ko-through-calque", re.compile(r"(?:를|을)\s*통해(?:서)?|통하여"), "low"),
+    (
+        "ko-jargon-calque",
+        re.compile(
+            r"고무도장|세리머니|(?<!HTML\s)(?<!URL\s)앵커|암호학적\s*잠금|"
+            r"단일\s*진실\s*원천|진실\s*원천|(?<![A-Za-z])SoT(?![A-Za-z])"
+        ),
+        "high",
+    ),
 ]
 
 KO_FORMULA_RULES: list[tuple[str, re.Pattern[str]]] = [
