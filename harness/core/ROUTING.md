@@ -9,26 +9,23 @@ Align multi-agent work across 4 binary (`PASS`/`FAIL`) gates by numbered slice (
 3. **Stage 3 (`V1`-`V7`)**: Independent Reviewer/Verifier (mandatory for `T2`/`T3`) audits frozen `target_revision`, `alignment_slices`, and rollback/alert preflight (`V7`), returning `ReviewVerdict`. Human approves merges, pushes, or deployments (`human_signoff: true` mandatory for `T3`).
 4. **Stage 4 (`O1`-`O7`)**: Verify post-deploy observation window (`OP-nn` SLI/SLO, capacity/cost headroom, rollback/incident readiness) and close incidents/handover before marking production complete.
 
-## Provisional Model-to-Role Defaults
+## Role & Delegation Policy
 
-Adjust from measured HITL outcomes in `~/.local/state/ai-harness/benchmarks.jsonl` (populated via `harness.py validate-packet --log-benchmark`; omit unobserved metrics):
+Start with the current model; delegate only when the host supports it and the task benefits. Delegation and topology choices belong to the Orchestrator only (Implementers and Reviewers must not re-route or re-plan received `TaskRequest`s).
 
-| Role | Provisional Default Pool | Selection Metric |
-| --- | --- | --- |
-| Orchestrator | Gemini Neon / Claude Opus / Codex | Plan clarity, low HITL rework, strict gate adherence |
-| Implementer | Gemini 4 Hydrogen / Claude Haiku | `write_scope` compliance, first-pass tests, minimal diff |
-| Reviewer | Claude Opus / Gemini Neon / Codex | P0/P1 catch rate, low false-positive `FAIL` noise |
-| Scout | Gemini 4 Hydrogen / Claude Haiku | Surgical read efficiency, zero fabricated paths |
+- Honor explicit model choices and host restrictions; report unavailable required models instead of silently substituting.
+- Parallelize only when both `write_scope` and semantic/interface dependencies are independent; serialize shared edits and run post-merge integration verification.
+- For `T2`/`T3`, pass the frozen `target_revision` and original evidence (not just the Implementer summary) to an independent Reviewer in a separate context; leave verification blocked if unavailable.
+- Compare measured outcomes in `{{HOME}}/.local/state/ai-harness/benchmarks.jsonl` when available (rework, test results, review errors); omit unmeasured metrics.
 
 ## Architecture Selection Tree
 
-Pick the lowest-coordination pattern that solves the task (skip graphs when a single agent or 2-3 subagents suffice):
-
 | Condition | Pattern |
 | --- | --- |
-| Single-file or bounded low-risk edit | Single-agent direct |
-| Ordered multi-stage dependencies (Plan -> Implement -> Review) | Sequential subagents |
-| Independent reads or disjoint file slices | Parallel subagents |
+| Single-file or bounded `T1` edit | Single-agent direct |
+| Read-only codebase/log exploration | Isolated `scout` (read-only) |
+| Ordered multi-stage `T2`/`T3` work (Plan -> Implement -> Independent Verify) | Sequential role handoff (`TaskRequest` -> `ReturnPacket` -> `ReviewVerdict`) |
+| Independent reads or disjoint, dependency-free file slices | Parallel subagents |
 | Cross-role peer handoffs on a shared board | `swarm` |
 | Programmatic branching, sharding, or deterministic aggregation | `run_workflow` graph |
 

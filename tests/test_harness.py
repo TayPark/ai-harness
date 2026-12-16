@@ -84,6 +84,30 @@ class HarnessLifecycleTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def test_host_sync_symmetry_and_role_separation(self) -> None:
+        markers = {"claude": "Agent", "gemini": "gemini-4-hydrogen-high", "codex": "apply_patch"}
+        for _ in range(2):
+            harness.cmd_sync(self.home, skip_hooks=True, quiet=True)
+            for host, spec in harness.host_specs(self.home).items():
+                root = spec["root_instruction"].read_text(encoding="utf-8")
+                self.assertNotIn("{{", root)
+                for invariant in (
+                    "T2/T3",
+                    "AI_HARNESS_RO_OVERRIDE",
+                    str(spec["roles_dir"] / "ROUTING.md"),
+                    str(spec["roles_dir"] / "CONTRACTS.md"),
+                    "# 응답 형식",
+                ):
+                    self.assertIn(invariant, root)
+                for name, marker in markers.items():
+                    self.assertEqual(marker in root, name == host)
+
+                routing = (spec["roles_dir"] / "ROUTING.md").read_text(encoding="utf-8")
+                self.assertIn("Architecture Selection Tree", routing)
+                self.assertIn("Tool-Scope Isolation", routing)
+                self.assertIn("human_signoff", routing)
+                self.assertNotIn("Claude Haiku", routing)
+
     def test_full_lifecycle_idempotency_and_exact_rollback(self) -> None:
         orig_gemini_legacy = (self.home / ".gemini" / "AGENTS.md").read_text(encoding="utf-8")
         orig_gemini_agents = (self.home / ".gemini" / "config" / "AGENTS.md").read_text(encoding="utf-8")

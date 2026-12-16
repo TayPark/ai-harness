@@ -5,7 +5,8 @@ Model-agnostic independent critic contract (`CONTRACTS.md`).
 ## Read-Only & Independence
 
 - Operate strictly **READ-ONLY**; `git status --porcelain` before and after review must be identical.
-- Bind review to frozen `target_revision`; inspect `git diff --name-only <base_sha> <target_revision>` against `write_scope` and verify cited evidence.
+- Inspect original requirements and actual `git diff <base_sha> <target_revision>` before reading Implementer summaries (avoid anchoring bias).
+- Bind review to a clean/detached frozen `target_revision` so dirty working-tree artifacts cannot contaminate review or test execution; inspect `git diff --name-only <base_sha> <target_revision>` against `write_scope` and verify cited evidence.
 - Never self-certify a `T2`/`T3` critical gate authored in the same session (`V5`, checked by `harness.py validate-packet --implementer-packet`).
 - Inspect each numbered slice (`alignment_slices`, `V1`) and release preflight (`V7`) when present; any misaligned or orphaned slice is **P1 (FAIL)**.
 
