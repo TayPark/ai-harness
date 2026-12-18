@@ -7,6 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "deploy-and-sync.py"
 SPEC = importlib.util.spec_from_file_location("deploy_and_sync", SCRIPT_PATH)
 assert SPEC and SPEC.loader
@@ -62,12 +64,13 @@ def test_python_probe_prefers_modern_pytest(tmp_path: Path, monkeypatch) -> None
     assert deploy_mod._python_exe(tmp_path) == "python3"
 
 
-def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch) -> None:
+@pytest.mark.parametrize("changed", ["harness/hooks", "scripts/deploy-and-sync.py"])
+def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch, changed: str) -> None:
     work, _ = _init_repo_with_remote(tmp_path)
     _git(work, "checkout", "-b", "feat/hooks")
-    (work / "harness").mkdir()
-    (work / "harness/hooks").write_text("test")
-    _git(work, "add", "harness")
+    (work / changed).parent.mkdir()
+    (work / changed).write_text("test")
+    _git(work, "add", changed)
     _git(work, "commit", "-m", "hooks")
     head = _git(work, "rev-parse", "HEAD")
     path = tmp_path / "review.json"
@@ -77,7 +80,10 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch) -> None:
         "critical_findings": [], "non_blocking_notes": [], "checks_run": ["pytest"],
     }
     monkeypatch.setattr(deploy_mod, "run_verification_gates", lambda *args, **kwargs: None)
-    args = ["--repo", str(work), "--verify-only", "--risk-tier", "T2"]
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is False
+    assert deploy_mod.main(["--repo", str(work), "--verify-only"]) == 0
+    assert deploy_mod.main(["--repo", str(work)]) == 1
+    args = ["--repo", str(work), "--risk-tier", "T2"]
     assert deploy_mod.main(args) == 1
     args += ["--verdict-file", str(path)]
     assert deploy_mod.main(args) == 1
@@ -86,6 +92,7 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch) -> None:
         path.write_text(json.dumps({**verdict, **fields}))
         assert deploy_mod.main(args) == 1
     path.write_text(json.dumps(verdict))
+    assert deploy_mod._check_verdict(work, "main", "T1", path) is True
     assert deploy_mod.main(args) == 0
     assert deploy_mod.deploy_and_sync(work, risk_tier="T1", verdict_file=path, skip_gates=True) == 0
     assert "raised to T2" in capsys.readouterr().out

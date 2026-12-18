@@ -41,16 +41,16 @@ def _python_exe(repo: Path) -> str:
 
 
 def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
-    if path is None:
-        if tier == "T1":
-            return True
-        print(f"FAIL: {tier} requires --verdict-file", file=sys.stderr)
-        return False
     if tier == "T1" and _git_out(repo, [
         "diff", "--name-only", "--no-renames", f"{base}...HEAD", "--", "harness/", "scripts/deploy-and-sync.py",
     ]):
         tier = "T2"
         print("Effective risk tier raised to T2 for harness or release changes")
+    if path is None:
+        if tier == "T1":
+            return True
+        print(f"FAIL: {tier} requires --verdict-file", file=sys.stderr)
+        return False
     try:
         valid, errors, verdict = HARNESS["validate_packet"](path, packet_type="ReviewVerdict", base_dir=repo)
     except (OSError, ValueError, TypeError) as exc:
@@ -215,8 +215,6 @@ def deploy_and_sync(
     resolved_base = base or f"{remote}/{target_branch}"
 
     if verify_only:
-        if not _check_verdict(repo, resolved_base, risk_tier, verdict_file):
-            return 1
         run_verification_gates(repo, resolved_base, allow_gate_edit=allow_gate_edit)
         print("PASS: all repository verification gates passed")
         return 0
