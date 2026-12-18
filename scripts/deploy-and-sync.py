@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +15,68 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 def _python_exe(repo: Path) -> str:
     venv_py = repo / ".venv" / "bin" / "python"
-    return str(venv_py) if venv_py.is_file() else sys.executable
+    if venv_py.is_file():
+        return str(venv_py)
+    try:
+        common = (repo / _git_out(repo, ["rev-parse", "--git-common-dir"])).resolve()
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        shared = common.parent / ".venv/bin/python"
+        if shared.is_file():
+            return str(shared)
+
+    fallback = None
+    candidates = [sys.executable, "/opt/homebrew/bin/python3", "python3"]
+    candidates.extend(f"python3.{minor}" for minor in range(15, 10, -1))
+    for candidate in dict.fromkeys(candidates):
+        py = shutil.which(candidate)
+        if not py:
+            continue
+        try:
+            probe = subprocess.run(
+                [py, "-c", "import sys\nif sys.version_info < (3, 11): sys.exit(2)\nimport pytest"],
+                capture_output=True, timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if probe.returncode == 0:
+            return py
+        if probe.returncode == 1 and fallback is None:
+            fallback = py
+    return fallback or sys.executable
+
+
+def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
+    if path is None:
+        if tier == "T1":
+            return True
+        print(f"FAIL: {tier} requires --verdict-file", file=sys.stderr)
+        return False
+    if tier == "T1" and _git_out(repo, [
+        "diff", "--name-only", "--no-renames", f"{base}...HEAD", "--", "harness/", "scripts/deploy-and-sync.py",
+    ]):
+        tier = "T2"
+        print("Effective risk tier raised to T2 for harness or release changes")
+    validate = runpy.run_path(str(REPO_ROOT / "harness/scripts/harness.py"))["validate_packet"]
+    try:
+        valid, errors, verdict = validate(path, packet_type="ReviewVerdict", base_dir=repo)
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"FAIL: cannot validate ReviewVerdict: {exc}", file=sys.stderr)
+        return False
+    if not valid:
+        print("FAIL: invalid ReviewVerdict: " + "; ".join(errors), file=sys.stderr)
+        return False
+    revision = verdict["target_revision"].lower()
+    if verdict["verdict"] != "PASS":
+        print("FAIL: release requires a PASS verdict", file=sys.stderr)
+    elif len(revision) < 7 or not _git_out(repo, ["rev-parse", "HEAD"]).startswith(revision):
+        print("FAIL: target_revision must match HEAD (at least 7 characters)", file=sys.stderr)
+    elif tier == "T3" and verdict.get("human_signoff") is not True:
+        print("FAIL: T3 requires human_signoff=true", file=sys.stderr)
+    else:
+        return True
+    return False
 
 
 def _run(cmd: list[str], *, cwd: Path, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
@@ -151,6 +214,8 @@ def deploy_and_sync(
     skip_sync: bool = False,
     skip_gates: bool = False,
     verify_only: bool = False,
+    verdict_file: Path | None = None,
+    risk_tier: str = "T1",
     home: Path | None = None,
 ) -> int:
     repo = repo.resolve()
@@ -158,6 +223,8 @@ def deploy_and_sync(
     resolved_base = base or f"{remote}/{target_branch}"
 
     if verify_only:
+        if not _check_verdict(repo, resolved_base, risk_tier, verdict_file):
+            return 1
         run_verification_gates(repo, resolved_base, allow_gate_edit=allow_gate_edit)
         print("PASS: all repository verification gates passed")
         return 0
@@ -182,6 +249,8 @@ def deploy_and_sync(
         print(f"FAIL: branch {current_branch!r} has 0 commits ahead of {resolved_base}", file=sys.stderr)
         return 1
 
+    if not _check_verdict(repo, resolved_base, risk_tier, verdict_file):
+        return 1
     if not skip_gates:
         run_verification_gates(repo, resolved_base, allow_gate_edit=allow_gate_edit)
 
@@ -220,6 +289,8 @@ def deploy_and_sync(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verdict-file", type=Path, help="ReviewVerdict JSON for the current HEAD")
+    parser.add_argument("--risk-tier", choices=("T1", "T2", "T3"), default="T1")
     parser.add_argument(
         "--strategy",
         choices=("rebase", "squash"),
@@ -271,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
             delete_branch=args.delete_branch,
             skip_sync=args.skip_sync,
             verify_only=args.verify_only,
+            verdict_file=args.verdict_file,
+            risk_tier=args.risk_tier,
             home=Path(args.home),
         )
     except subprocess.CalledProcessError as exc:

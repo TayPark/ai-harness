@@ -2,6 +2,8 @@
 
 Canonical schemas, key-tier ordering, artifact SHA-256 verification, `write_scope` enforcement, 2-strike/budget state checks, and runtime hooks live in `harness/scripts/harness.py` (`PACKET_SPECS`, `PACKET_KEY_TIERS`, `validate-packet`, `check-scope`, `update-state`, `hook-guard`, `hook-budget`, `hook-telemetry`).
 
+Antigravity registers sync, guard, and budget hooks. Claude registers sync and guard. Codex registers sync. Set `AI_HARNESS_TELEMETRY=1` during sync to register telemetry on Antigravity and Claude.
+
 ## 2-Layer File-Backed Transport
 
 1. **Control Plane (`<=4 KB`)**: Write single UTF-8 JSON (`"schema_version": "1.0"`) atomically to `.work/handoffs/<run_id>/<task_id>.<type>.json`; wrap inline returns in typed fences (` ```json:ReturnPacket `, ` ```json:ReviewVerdict `, ` ```json:EscalationPacket `). Over host-native IPC (`send_message` / `swarm`), send only the compact pointer `{"task_id", "type", "status", "artifact_path", "sha256"}`.

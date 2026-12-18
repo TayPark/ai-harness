@@ -11,6 +11,8 @@ Align multi-agent work across 4 binary (`PASS`/`FAIL`) gates by numbered slice (
 
 ## Role & Delegation Policy
 
+Use `doctor --check-runtime` to inspect each host's hook configuration. Check a trace from each host before claiming that the same hooks ran across hosts.
+
 Start with the current model; delegate only when the host supports it and the task benefits. Delegation and topology choices belong to the Orchestrator only (Implementers and Reviewers must not re-route or re-plan received `TaskRequest`s).
 
 - Honor explicit model choices and host restrictions; report unavailable required models instead of silently substituting.

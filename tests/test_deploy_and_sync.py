@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -38,6 +39,60 @@ def _init_repo_with_remote(tmp_path: Path) -> tuple[Path, Path]:
     _git(work, "remote", "add", "origin", str(bare))
     _git(work, "push", "-u", "origin", "main")
     return work, bare
+
+
+def test_python_shared_worktree_and_local_precedence(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    child = tmp_path / "child"
+    _git(work, "worktree", "add", "-b", "feature", str(child))
+    for root in (work, child):
+        py = root / ".venv/bin/python"
+        py.parent.mkdir(parents=True)
+        py.touch()
+        assert Path(deploy_mod._python_exe(child)).samefile(py)
+
+
+def test_python_probe_prefers_modern_pytest(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(deploy_mod.sys, "executable", "old")
+    codes = {"old": 2, "python3": 1, "python3.11": 0}
+    monkeypatch.setattr(deploy_mod.shutil, "which", lambda name: name if name in codes else None)
+    monkeypatch.setattr(deploy_mod, "_git_out", lambda *_: ".git")
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, codes[cmd[0]]))
+    assert deploy_mod._python_exe(tmp_path) == "python3.11"
+    del codes["python3.11"]
+    assert deploy_mod._python_exe(tmp_path) == "python3"
+
+
+def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/hooks")
+    (work / "harness").mkdir()
+    (work / "harness/hooks").write_text("test")
+    _git(work, "add", "harness")
+    _git(work, "commit", "-m", "hooks")
+    head = _git(work, "rev-parse", "HEAD")
+    path = tmp_path / "review.json"
+    verdict = {
+        "schema_version": "1.0", "task_id": "test", "target_revision": head,
+        "reviewer_model": "reviewer", "independent_verifier": True, "verdict": "PASS",
+        "critical_findings": [], "non_blocking_notes": [], "checks_run": ["pytest"],
+    }
+    monkeypatch.setattr(deploy_mod, "run_verification_gates", lambda *args, **kwargs: None)
+    args = ["--repo", str(work), "--verify-only", "--risk-tier", "T2"]
+    assert deploy_mod.main(args) == 1
+    args += ["--verdict-file", str(path)]
+    assert deploy_mod.main(args) == 1
+    for fields in ({"verdict": "FAIL"}, {"target_revision": head[:6]}, {"target_revision": "0"*40},
+                   {"critical_findings": ["bug"]}, {"schema_version": "2.0"}):
+        path.write_text(json.dumps({**verdict, **fields}))
+        assert deploy_mod.main(args) == 1
+    path.write_text(json.dumps(verdict))
+    assert deploy_mod.main(args) == 0
+    assert deploy_mod.deploy_and_sync(work, risk_tier="T1", verdict_file=path, skip_gates=True) == 0
+    assert "raised to T2" in capsys.readouterr().out
+    for signoff in (None, False, 1, "true", True):
+        path.write_text(json.dumps({**verdict, "target_revision": head[:7], "human_signoff": signoff}))
+        assert deploy_mod._check_verdict(work, "main", "T3", path) == (signoff is True)
 
 
 def test_rejects_main_branch(tmp_path: Path) -> None:

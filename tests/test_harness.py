@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -832,6 +834,61 @@ class HarnessLifecycleTests(unittest.TestCase):
             check=True,
         )
         self.assertEqual(json.loads(proc_off.stdout)["decision"], "allow")
+
+    @mock.patch.dict(os.environ, {"AI_HARNESS_TELEMETRY": "1"})
+    def test_doctor_hook_config_coverage(self) -> None:
+        harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True, check_runtime=True), 0)
+        report = out.getvalue()
+        self.assertIn("[antigravity] hook config: sync=present guard=present budget=present telemetry=present", report)
+        self.assertIn("[claude] hook config: sync=present guard=present budget=unsupported telemetry=present", report)
+        self.assertIn("[codex] hook config: sync=present guard=absent budget=unsupported telemetry=absent", report)
+        self.assertEqual(report.count("runtime execution unverified"), 3)
+
+    @mock.patch.dict(os.environ, clear=True)
+    def test_budget_warn_once_per_conversation_and_reset(self) -> None:
+        def invoke(n, cid="a"):
+            return harness.evaluate_budget_event({"conversationId": cid, "invocationNum": n}, self.home)
+
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as notices:
+            self.assertEqual(invoke(55), {})
+            self.assertEqual(notices.getvalue(), "")
+            self.assertEqual(invoke(56), {})
+            harness.evaluate_budget_event({"conversationId": "a"}, self.home, event_kind="Stop")
+            state = harness.state_dir_for(self.home)
+            saved = json.loads((state / "budget-state.json").read_text())["a"]
+            self.assertEqual((saved["pre_invocations"], saved["max_invocation_num"], saved["warned"]), (2, 56, True))
+            self.assertEqual(invoke(60), {})
+            self.assertEqual(invoke(61)["terminationBehavior"], "terminate")
+            self.assertEqual(notices.getvalue().count("budget warning"), 1)
+            invoke(60, "b")
+            invoke(55)
+            invoke(56)
+            records = [json.loads(line) for line in (state / "traces.jsonl").read_text().splitlines()]
+            self.assertEqual([r["conversationId"] for r in records if r["event"] == "PreInvocationWarn"], ["a", "b", "a"])
+
+    @mock.patch.dict(os.environ, {"AI_HARNESS_MAX_ITERATIONS": "2", "AI_HARNESS_WARN_BEFORE": "99"})
+    def test_warning_clamp(self) -> None:
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as notices:
+            harness.evaluate_budget_event({"invocationNum": 1}, self.home, max_iterations=1)
+            harness.evaluate_budget_event({"invocationNum": 1}, self.home)
+            self.assertEqual(notices.getvalue(), "")
+            harness.evaluate_budget_event({"invocationNum": 2}, self.home)
+            self.assertIn("2/2", notices.getvalue())
+
+    def test_atomic_state_increments(self) -> None:
+        path = harness.run_state_path(self.home, "parallel")
+        harness.update_run_budget_state(path, {"strikes": 2, "invocation_num": 4})
+        lock = path.with_suffix(".lock")
+        inode = lock.stat().st_ino
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda _: harness.update_run_budget_state(path, {}, inc_strikes=1, inc_iterations=2), range(40)))
+        self.assertEqual(lock.stat().st_ino, inode)
+        self.assertEqual(harness.main(["update-state", "--repo", str(self.home), "--run-id", "parallel",
+                                      "--inc-strikes", "--inc-iterations", "3"]), 0)
+        state = json.loads(path.read_text())
+        self.assertEqual((state["consecutive_failures"], state["iterations"]), (43, 87))
 
     def test_hook_budget_and_stateful_run_checks(self) -> None:
         # PreInvocation under limit -> {}

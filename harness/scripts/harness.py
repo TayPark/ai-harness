@@ -37,7 +37,7 @@ ANTIGRAVITY_GUARD_KEY = "ai-harness-guard"
 ANTIGRAVITY_BUDGET_KEY = "ai-harness-budget"
 ANTIGRAVITY_TELEMETRY_KEY = "ai-harness-telemetry"
 DEFAULT_TTL_SECONDS = 10800  # 3 hours
-DEFAULT_MAX_ITERATIONS = 30
+DEFAULT_MAX_ITERATIONS = 60
 MAX_BACKUPS = 10
 PUBLIC_EXCLUDED_SKILLS = {"career-management", ".sdd-local"}
 
@@ -1492,12 +1492,31 @@ def check_run_budget_state(
     return True, None, state
 
 
-def update_run_budget_state(state_path: Path, updates: dict[str, Any]) -> dict[str, Any]:
-    state = load_json_file(state_path) if state_path.is_file() else {}
-    state.update(updates)
-    state["updated_at"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-    atomic_write_json(state_path, state)
-    return state
+def update_run_budget_state(
+    state_path: Path, updates: dict[str, Any], *, inc_strikes: int = 0, inc_iterations: int = 0,
+) -> dict[str, Any]:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    with state_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = load_json_file(state_path) if state_path.is_file() else {}
+        state.update(updates)
+        for key, legacy, delta in (
+            ("consecutive_failures", "strikes", inc_strikes),
+            ("iterations", "invocation_num", inc_iterations),
+        ):
+            if delta:
+                current = state.get(key, state.get(legacy, 0))
+                state[key] = (current if _is_non_neg_int(current) else 0) + delta
+        state["updated_at"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        atomic_write_json(state_path, state)
+        return state
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
 
 
 def evaluate_budget_event(
@@ -1529,6 +1548,7 @@ def evaluate_budget_event(
                     "executionNum": event.get("executionNum"),
                     "pre_invocations": prev_dict.get("pre_invocations", 0),
                     "max_invocation_num": prev_dict.get("max_invocation_num"),
+                    "warned": prev_dict.get("warned", False),
                     "terminationReason": event.get("terminationReason"),
                     "error": _redact_secrets(event.get("error")) if event.get("error") else None,
                     "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -1546,6 +1566,11 @@ def evaluate_budget_event(
     conv_id = str(event.get("conversationId") or "default")
     inv_num = event.get("invocationNum")
     inv_int = inv_num if isinstance(inv_num, int) and not isinstance(inv_num, bool) else None
+    limit = max_iterations
+    if limit is None:
+        limit = max(1, _env_int("AI_HARNESS_MAX_ITERATIONS", DEFAULT_MAX_ITERATIONS))
+    warn_before = max(0, min(_env_int("AI_HARNESS_WARN_BEFORE", 5), limit - 1))
+    warn = False
     with open(sdir / ".budget-state.lock", "w", encoding="utf-8") as lf:
         fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
         try:
@@ -1557,6 +1582,10 @@ def evaluate_budget_event(
             if inv_int is not None:
                 prev_max = entry.get("max_invocation_num")
                 entry["max_invocation_num"] = max(prev_max, inv_int) if isinstance(prev_max, int) else inv_int
+                if inv_int <= limit - warn_before:
+                    entry["warned"] = False
+                elif inv_int <= limit and entry.get("warned") is not True:
+                    entry["warned"] = warn = True
             entry["ts"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             all_state[conv_id] = entry
             while len(all_state) > BUDGET_STATE_MAX_ENTRIES:
@@ -1565,13 +1594,9 @@ def evaluate_budget_event(
         finally:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
-    limit = max_iterations
-    if limit is None:
-        raw_env = os.environ.get("AI_HARNESS_MAX_ITERATIONS", str(DEFAULT_MAX_ITERATIONS))
-        try:
-            limit = max(1, int(raw_env))
-        except ValueError:
-            limit = DEFAULT_MAX_ITERATIONS
+    if warn:
+        append_trace(home, event, event_kind="PreInvocationWarn", extra={"limit": limit, "invocationNum": inv_int})
+        print(f"ai-harness budget warning: invocation {inv_int}/{limit}. Finish or checkpoint now.", file=sys.stderr)
 
     if inv_int is not None and inv_int > limit:
         msg = (
@@ -2507,9 +2532,13 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                 errors.append(f"[{name}] missing managed role/protocol file: {roles_dir / expected}")
 
         hooks_file: Path = spec["hooks_file"]
+        coverage = dict.fromkeys(("sync", "guard", "budget", "telemetry"), "unknown")
         try:
             hdata = load_json_file(hooks_file)
             if spec["hooks_kind"] == "antigravity":
+                for feature in coverage:
+                    cfg = hdata.get(f"ai-harness-{feature}")
+                    coverage[feature] = "present" if isinstance(cfg, dict) and cfg.get("enabled") is True else "absent"
                 expected_keys = [
                     ANTIGRAVITY_HOOK_KEY,
                     ANTIGRAVITY_GUARD_KEY,
@@ -2553,17 +2582,27 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
                         for g in groups
                     )
 
-                if not has_hook_marker("SessionStart", HOOK_MARKER):
+                coverage.update(
+                    sync="present" if has_hook_marker("SessionStart", HOOK_MARKER) else "absent",
+                    guard="present" if has_hook_marker("PreToolUse", CLAUDE_GUARD_MARKER) else "absent",
+                    budget="unsupported",
+                    telemetry="present" if has_hook_marker("Stop", CLAUDE_TELEMETRY_MARKER) else "absent",
+                )
+                if coverage["sync"] == "absent":
                     errors.append(f"[{name}] missing {HOOK_MARKER} SessionStart hook in {hooks_file}")
                 if spec["hooks_kind"] == "claude":
-                    if not has_hook_marker("PreToolUse", CLAUDE_GUARD_MARKER):
+                    if coverage["guard"] == "absent":
                         errors.append(f"[{name}] missing {CLAUDE_GUARD_MARKER} PreToolUse hook in {hooks_file}")
-                    if _telemetry_enabled() and not has_hook_marker("Stop", CLAUDE_TELEMETRY_MARKER):
+                    if _telemetry_enabled() and coverage["telemetry"] == "absent":
                         errors.append(f"[{name}] missing {CLAUDE_TELEMETRY_MARKER} Stop hook in {hooks_file}")
         except PermissionError:
             raise
         except Exception as exc:
             errors.append(f"[{name}] invalid JSON in {hooks_file}: {exc}")
+        finally:
+            if check_runtime:
+                fields = " ".join(f"{key}={value}" for key, value in coverage.items())
+                print(f"[{spec['hooks_kind']}] hook config: {fields} (runtime execution unverified)")
 
         skills_dir: Path = spec["skills_dir"]
         if not (skills_dir / "anti-slop").exists():
@@ -2749,8 +2788,11 @@ def main(argv: list[str] | None = None) -> int:
     p_update_state.add_argument("--repo", default=".", help="Target repository directory (default: cwd)")
     strike_grp = p_update_state.add_mutually_exclusive_group()
     strike_grp.add_argument("--strike", action="store_true", help="Increment consecutive_failures by 1")
+    strike_grp.add_argument("--inc-strikes", type=int, nargs="?", const=1, default=0)
     strike_grp.add_argument("--reset-strikes", action="store_true", help="Reset consecutive_failures to 0")
-    p_update_state.add_argument("--iterations", type=int, default=None, help="Set iterations count")
+    iteration_grp = p_update_state.add_mutually_exclusive_group()
+    iteration_grp.add_argument("--iterations", type=int, default=None, help="Set iterations count")
+    iteration_grp.add_argument("--inc-iterations", type=int, nargs="?", const=1, default=0)
     p_update_state.add_argument("--tokens-used", type=int, default=None, help="Set tokens_used count")
     p_update_state.add_argument("--cost-usd", type=float, default=None, help="Set cost_usd amount")
     p_update_state.add_argument("--elapsed-s", type=float, default=None, help="Set elapsed_s duration")
@@ -2858,13 +2900,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         st_path = run_state_path(Path(args.repo).resolve(), args.run_id)
         updates: dict[str, Any] = {}
-        if args.strike:
-            existing = load_json_file(st_path) if st_path.is_file() else {}
-            cur = existing.get("consecutive_failures", existing.get("strikes", 0))
-            if not isinstance(cur, int) or isinstance(cur, bool):
-                cur = 0
-            updates["consecutive_failures"] = cur + 1
-        elif args.reset_strikes:
+        if min(args.inc_strikes, args.inc_iterations) < 0:
+            parser.error("increments must be non-negative")
+        if args.reset_strikes:
             updates["consecutive_failures"] = 0
         if args.iterations is not None:
             updates["iterations"] = args.iterations
@@ -2874,7 +2912,9 @@ def main(argv: list[str] | None = None) -> int:
             updates["cost_usd"] = args.cost_usd
         if args.elapsed_s is not None:
             updates["elapsed_s"] = args.elapsed_s
-        state = update_run_budget_state(st_path, updates)
+        state = update_run_budget_state(
+            st_path, updates, inc_strikes=1 if args.strike else args.inc_strikes, inc_iterations=args.inc_iterations,
+        )
         print(json.dumps({"run_id": args.run_id, "state_file": str(st_path), "state": state}, ensure_ascii=False))
         return 0
     if args.command == "install":
