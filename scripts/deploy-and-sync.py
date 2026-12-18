@@ -11,20 +11,13 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+HARNESS = runpy.run_path(str(REPO_ROOT / "harness/scripts/harness.py"))
 
 
 def _python_exe(repo: Path) -> str:
-    venv_py = repo / ".venv" / "bin" / "python"
-    if venv_py.is_file():
+    venv_py = HARNESS["repo_venv_python"](repo)
+    if venv_py:
         return str(venv_py)
-    try:
-        common = (repo / _git_out(repo, ["rev-parse", "--git-common-dir"])).resolve()
-    except subprocess.CalledProcessError:
-        pass
-    else:
-        shared = common.parent / ".venv/bin/python"
-        if shared.is_file():
-            return str(shared)
 
     fallback = None
     candidates = [sys.executable, "/opt/homebrew/bin/python3", "python3"]
@@ -58,9 +51,8 @@ def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
     ]):
         tier = "T2"
         print("Effective risk tier raised to T2 for harness or release changes")
-    validate = runpy.run_path(str(REPO_ROOT / "harness/scripts/harness.py"))["validate_packet"]
     try:
-        valid, errors, verdict = validate(path, packet_type="ReviewVerdict", base_dir=repo)
+        valid, errors, verdict = HARNESS["validate_packet"](path, packet_type="ReviewVerdict", base_dir=repo)
     except (OSError, ValueError, TypeError) as exc:
         print(f"FAIL: cannot validate ReviewVerdict: {exc}", file=sys.stderr)
         return False

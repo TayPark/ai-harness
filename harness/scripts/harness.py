@@ -855,12 +855,28 @@ def cmd_sync(home: Path, skip_hooks: bool = False, quiet: bool = False) -> dict[
     return new_manifest
 
 
+def repo_venv_python(repo: Path) -> Path | None:
+    local = repo / ".venv/bin/python"
+    if local.is_file():
+        return local
+    if not (repo / ".git").exists():
+        return None
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
+            stderr=subprocess.DEVNULL, text=True, timeout=10,
+        ).strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+    shared = (repo / common).resolve().parent / ".venv/bin/python"
+    return shared if shared.is_file() else None
+
+
 def validate_public_repo() -> tuple[bool, str]:
     validator = REPO_ROOT / "scripts" / "validate_public_package.py"
     if not validator.is_file():
         return True, "validator not present"
-    python_bin = REPO_ROOT / ".venv" / "bin" / "python"
-    exe = str(python_bin) if python_bin.is_file() else sys.executable
+    exe = str(repo_venv_python(REPO_ROOT) or sys.executable)
     proc = subprocess.run(
         [exe, str(validator)],
         cwd=str(REPO_ROOT),

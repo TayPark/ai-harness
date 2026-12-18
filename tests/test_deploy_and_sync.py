@@ -56,7 +56,6 @@ def test_python_probe_prefers_modern_pytest(tmp_path: Path, monkeypatch) -> None
     monkeypatch.setattr(deploy_mod.sys, "executable", "old")
     codes = {"old": 2, "python3": 1, "python3.11": 0}
     monkeypatch.setattr(deploy_mod.shutil, "which", lambda name: name if name in codes else None)
-    monkeypatch.setattr(deploy_mod, "_git_out", lambda *_: ".git")
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, codes[cmd[0]]))
     assert deploy_mod._python_exe(tmp_path) == "python3.11"
     del codes["python3.11"]
