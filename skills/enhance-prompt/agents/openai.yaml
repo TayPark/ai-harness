@@ -1,0 +1,3 @@
+interface:
+  display_name: "Enhance Prompt (SDLC)"
+  short_description: "Rewrite rough engineering requests into grounded, stage-matched prompts"

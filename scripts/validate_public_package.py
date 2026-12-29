@@ -168,6 +168,7 @@ SKILLS = (
     "skills/ask-to-chatgpt",
     "skills/ask-to-gemini",
     "skills/debate-models",
+    "skills/enhance-prompt",
     "skills/evaluate-with-rubric",
     "skills/sdlc-stage-rubrics",
     "skills/interview-for-requirements",
