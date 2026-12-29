@@ -87,7 +87,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_host_sync_symmetry_and_role_separation(self) -> None:
-        markers = {"claude": "Agent", "gemini": "gemini-4-hydrogen-high", "codex": "apply_patch"}
+        markers = {"claude": "Agent", "gemini": "gemini-4-hydrogen-high", "codex": "git diff --name-only"}
         for _ in range(2):
             harness.cmd_sync(self.home, skip_hooks=True, quiet=True)
             for host, spec in harness.host_specs(self.home).items():
