@@ -9,9 +9,9 @@ Antigravity registers sync, guard, and budget hooks. Claude registers sync and g
 1. **Control Plane (`<=4 KB`)**: Write single UTF-8 JSON (`"schema_version": "1.0"`) atomically to `.work/handoffs/<run_id>/<task_id>.<type>.json`; wrap inline returns in typed fences (` ```json:ReturnPacket `, ` ```json:ReviewVerdict `, ` ```json:EscalationPacket `). Over host-native IPC (`send_message` / `swarm`), send only the compact pointer `{"task_id", "type", "status", "artifact_path", "sha256"}`.
 2. **Data Plane (`>2 KB`)**: Offload diffs, logs, and dumps to `.work/handoffs/<run_id>/artifacts/<task_id>.<ext>` and cite `{"path", "sha256", "line_count", "excerpt"}` (`excerpt <= 10 lines`).
 
-## Key Ordering & Single-Shot Reasoning
+## Key Ordering
 
-Order envelope keys answer-first (Tier 1 Identity -> Tier 2 Decision/Status -> Tier 3 Details/Evidence -> Tier 4 Data Plane Pointers & Telemetry; validated by `validate-packet`). For single-shot non-reasoning calls, finish analysis before serializing the envelope so the model does not commit to a verdict before inspecting evidence.
+Order envelope keys answer-first (Tier 1 Identity -> Tier 2 Decision/Status -> Tier 3 Details/Evidence -> Tier 4 Data Plane Pointers & Telemetry; validated by `validate-packet`).
 
 ## SDD-to-Harness `stage_refs` Crosswalk
 

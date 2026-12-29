@@ -23,20 +23,20 @@ Independent of the runtime `Orchestrator`, the **SSOT Foundation CLI** (`harness
 
 ### Layer 1: Core Harness Runtime Roles (`harness/roles/*.md`)
 
-| Role | Contract | Write Access | Cache Cohort | Default Model Pool (`ROUTING.md`) | Output Envelope & Veto Gate |
-| --- | --- | --- | --- | --- | --- |
-| **Orchestrator** | [`orchestrator.md`](harness/roles/orchestrator.md) | Coordinates across Tiers I-IV (never edits active worker files) | Orchestrates cohorts | Gemini Neon / Claude Opus / Codex | Emits `TaskRequest`, freezes `shared_prefix_ref`, enforces HITL Gates 1-4 & `check-scope` |
-| **Scout** | [`scout.md`](harness/roles/scout.md) | Strictly Read-Only (`git status` invariant) | `ro` (`none` for 1-turn) | Gemini 4 Hydrogen / Claude Haiku | `ReturnPacket` (`role: "scout"`) with observed paths, line ranges, and surgical excerpts |
-| **Implementer** | [`implementer.md`](harness/roles/implementer.md) | Strictly inside `write_scope` | `rw` | Gemini 4 Hydrogen / Claude Haiku | Minimal-diff code, frozen `target_revision`, `ReturnPacket`, or `EscalationPacket` (2-Strike) |
-| **Reviewer** | [`reviewer.md`](harness/roles/reviewer.md) | Strictly Read-Only (`git status` invariant) | `verify` (`>=4` turns) or `ro` | Claude Opus / Gemini Neon / Codex | `ReviewVerdict` (`PASS` / `FAIL` / `INCONCLUSIVE` / `BLOCKED`); `FAIL` on P0/P1 only |
+| Role | Contract | Write Access | Cache Cohort | Output Envelope & Veto Gate |
+| --- | --- | --- | --- | --- |
+| **Orchestrator** | [`orchestrator.md`](harness/roles/orchestrator.md) | Coordinates across Tiers I-IV (never edits active worker files) | Orchestrates cohorts | Emits `TaskRequest`, freezes `shared_prefix_ref`, enforces HITL Gates 1-4 & `check-scope` |
+| **Scout** | [`scout.md`](harness/roles/scout.md) | Strictly Read-Only (`git status` invariant) | `ro` (`none` for 1-turn) | `ReturnPacket` (`role: "scout"`) with observed paths, line ranges, and surgical excerpts |
+| **Implementer** | [`implementer.md`](harness/roles/implementer.md) | Strictly inside `write_scope` | `rw` | Minimal-diff code, frozen `target_revision`, `ReturnPacket`, or `EscalationPacket` (2-Strike) |
+| **Reviewer** | [`reviewer.md`](harness/roles/reviewer.md) | Strictly Read-Only (`git status` invariant) | `verify` (`>=4` turns) or `ro` | `ReviewVerdict` (`PASS` / `FAIL` / `INCONCLUSIVE` / `BLOCKED`); `FAIL` on P0/P1 only |
 
 ### Layer 2: Composable SDLC & Specialist Skills (`skills/`)
 
 | Tier | Specialist Role | Skill(s) | Product Repo vs. Report Writes | Cache Cohort / Model Guidance | Primary Output & Gate |
 | --- | --- | --- | --- | --- | --- |
 | **I. Discovery & Spec** | **Requirements & RCA Analyst** | [`interview-for-requirements`](skills/interview-for-requirements/SKILL.md), [`root-cause-analysis`](skills/root-cause-analysis/SKILL.md) | Read-only on product repo (brief/RCA artifacts only) | `ro` (skill-defined model) | Frozen `COMPLETE_BRIEF` (5-label provenance) or evidence-bound 5 Whys chain |
-| **II. Deliberation** | **Planner** | [`sdd-01`](skills/spec-driven-development/01-plan/sdd-01-plan-repository-implementation/SKILL.md) | Read-only on product repo | `ro` (Opus / Neon recommended) | Repository-grounded plan with requirement-to-verification traceability |
-| **II. Deliberation** | **Spec & Plan Assessor** | [`sdd-02`](skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/SKILL.md) | Read-only on product repo (writes assessment reports under output dir) | `ro` (Opus / Neon recommended) | `SPECIFICATION_ASSESSMENT` & `PLAN_ASSESSMENT` (`READY` / `NEEDS_REVISION` / `BLOCKED`) |
+| **II. Deliberation** | **Planner** | [`sdd-01`](skills/spec-driven-development/01-plan/sdd-01-plan-repository-implementation/SKILL.md) | Read-only on product repo | `ro` | Repository-grounded plan with requirement-to-verification traceability |
+| **II. Deliberation** | **Spec & Plan Assessor** | [`sdd-02`](skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/SKILL.md) | Read-only on product repo (writes assessment reports under output dir) | `ro` | `SPECIFICATION_ASSESSMENT` & `PLAN_ASSESSMENT` (`READY` / `NEEDS_REVISION` / `BLOCKED`) |
 | **II. Deliberation** | **ACH Debate Peers** | [`debate-models`](skills/debate-models/SKILL.md) | Read-only | `none` / independent contexts (cross-family Web or CLI peers) | 2-node falsification verdict (`COMMITTED` / `CONTESTED` / `REJECTED`) |
 | **III. Execution** | **SDD Executor** | [`sdd-03`](skills/spec-driven-development/03-execution-and-verification/sdd-03-execute-implementation-plan/SKILL.md) | Inside approved scope (updates workflow record & checkpoints) | `rw` (maps to `Implementer`) | Verified phase execution, sandbox probes, checkpoints, and evidence traces |
 | **IV. Review & Risk** | **Independent Verifier** | [`sdd-04`](skills/spec-driven-development/04-independent-verification/sdd-04-verify-implementation-independently/SKILL.md) | Read-only on product repo (writes `verification-report.md` beside workflow record) | `verify` (`>=4` turns) or `ro` (separate subagent from Executor) | Acceptance-criteria verification verdict (`PASS` / `FAIL` / `UNVERIFIED`) |
@@ -51,8 +51,7 @@ Independent of the runtime `Orchestrator`, the **SSOT Foundation CLI** (`harness
 
 ### Prompt-Cache Cohorts and Communication Protocol
 
-- 4-Layer Prompt Prefix ([`CONTRACTS.md`](harness/core/CONTRACTS.md)): Workers share KV cache prefixes by keeping `Layer 1 (Cohort Tool Schema) -> Layer 2 (Common System) -> Layer 3 (Append-Only shared_prefix_ref)` byte-identical and placing volatile role/task directives in `Layer 4` after the cache breakpoint.
-- 2-Pool / 3-Pool Isolation ([`ROUTING.md`](harness/core/ROUTING.md)): Read-only exploration (`ro`), mutating fan-out (`rw`), and optional multi-turn verification (`verify`, `>=4` turns) use separate tool cohorts so planning and review agents avoid write-tool attention distraction while maximizing same-model fan-out cache hits. Single-turn lookups use `cache_cohort: "none"`.
+- Cache cohorts: packets may carry an optional `cache_cohort` label (`ro` read-only, `rw` mutating, `verify` multi-turn verification, `none` single-turn), which `harness.py validate-packet` checks.
 - 2-Layer File-Backed Transport: Control packets stay `<=4 KB` in `.work/handoffs/<run_id>/`; logs or diffs `>2 KB` offload to `.work/handoffs/<run_id>/artifacts/` with SHA-256 verification and `<=10`-line excerpts.
 
 > Note: `Architecture Overview` above illustrates how the core harness roles and composable SDLC skills fit together. For the formal 10-step Track B SDD sequence, see [Recommended workflow](#recommended-workflow) below (where `sdd-03` is referred to as `Executor`).
@@ -204,10 +203,10 @@ Every packaged skill enforces explicit activation boundaries and pre-flight gate
 | `ask-to-chatgpt` | Single-shot Web ChatGPT query via Aside CLI | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm Aside CLI, login, and highest reasoning before sending; never substitute models silently |
 | `ask-to-gemini` | Single-shot Web Gemini (`Neon High`) query via Aside CLI | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm Aside CLI, login, Chat mode, and `Neon` + `High` before sending; use Quill-safe `insertText` |
 | `debate-models` | High-stakes decision needing 2-node ACH falsification (up to 3 rounds) | Single-shot lookup (`ask-to-*`) or rubric scoring (`evaluate-with-rubric`) | Explicitly declare Peer A, Peer B, and transport (`web-pair` vs `local-pair` vs `hybrid-pair`) before Round 1 |
-| `evaluate-with-rubric` | Reproducible weighted rubric scoring of a file or directory | Unstructured Q&A (`ask-to-*`) or open-ended debate (`debate-models`) | Pass deterministic checks first; declare critic backend; inspect packet before sharing; validate JSON locally |
+| `evaluate-with-rubric` | Reproducible binary Pass/Fail rubric evaluation of a file or directory | Unstructured Q&A (`ask-to-*`) or open-ended debate (`debate-models`) | Pass deterministic checks first; declare critic backend; inspect packet before sharing; validate JSON locally |
 | `interview-for-requirements` | Unclear goals, flows, constraints, acceptance criteria, or hidden system context | Requirements are already clear, or structured tutoring (`socratic-tutor`) | Inspect system facts read-only first; enforce 5-label provenance (`OBSERVED_FACT` separate from `R-NN`) and Slice 1 IDs before `sdd-01`/`sdd-02` |
 | `root-cause-analysis` | Surface request masks a deeper bottleneck, recurring defect/test failure, or production incident needing 5 Whys causal analysis | Full scope elicitation (`interview-for-requirements`), 2-model debate (`debate-models`), or rubric scoring (`evaluate-with-rubric`) | Inspect evidence read-only; never chain two unverified `HYPOTHESIS` links; pass reverse-causality check before prescribing fixes |
-| `sdlc-stage-rubrics` | Risk-tiered (T1-T3) 4-stage SDLC scoring and gating (with AI, Data Pipeline, and Systems Integration profiles) | Generic non-SDLC rubrics | Run `evaluate_sdlc_gate.py` for T2/T3 thresholds, critical floors, and human sign-off |
+| `sdlc-stage-rubrics` | Risk-tiered (T1-T3) 4-stage binary Pass/Fail SDLC gating (with AI, Data Pipeline, and Systems Integration profiles) | Generic non-SDLC rubrics | Run `evaluate_sdlc_gate.py` for tier blocking sets, hard fails, and `T3` human sign-off |
 | `sdd-00`..`sdd-06` | Formal Spec-Driven Development from plan through release readiness and post-launch handover (with Discovery/Spike Graduation Gate) | Small direct edits that do not need formal gates | Keep planning read-only; require `READY` Spec/Plan Gates + explicit approval before execution; freeze candidate before independent verification; keep `sdd-06` strictly post-deployment |
 
 ## Requirements
