@@ -209,50 +209,65 @@ class TestV2ReportAndStrictJson(unittest.TestCase):
 class TestCalibrateJudge(unittest.TestCase):
     def test_calibration_pins_reasoning_effort_and_detects_drift(self) -> None:
         dataset = _make_dataset(2)
-        meta = {
+        base_meta = {
             "model_id": "judge-x",
             "model_version": "v1",
             "prompt_sha256": dataset["prompt_sha256"],
             "rubric_sha256": dataset["rubric_sha256"],
             "reasoning_effort": "medium",
         }
-        records = [
-            {"item_id": case["item_id"], "predicted_label": case["expected_label"], "judge_metadata": dict(meta)}
-            for case in dataset["cases"]
-            if case["split"] == "test"
-        ]
-        runs = {"dataset_sha256": dataset["dataset_sha256"], "records": records}
+        test_cases = [case for case in dataset["cases"] if case["split"] == "test"]
+
+        def make_runs(*metas: dict[str, object]) -> dict[str, object]:
+            return {
+                "dataset_sha256": dataset["dataset_sha256"],
+                "records": [
+                    {
+                        "item_id": case["item_id"],
+                        "predicted_label": case["expected_label"],
+                        "judge_metadata": dict(meta),
+                    }
+                    for case, meta in zip(test_cases, metas)
+                ],
+            }
 
         with self.subTest(case="same reasoning effort"):
-            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            result = calibrate_judge.calibrate(
+                dataset, make_runs(base_meta, base_meta), allow_small_sample=True
+            )
             self.assertEqual(result["validation_status"], "VALID", result["errors"])
 
         with self.subTest(case="different reasoning effort"):
-            records[1]["judge_metadata"]["reasoning_effort"] = "high"
+            runs = make_runs(base_meta, {**base_meta, "reasoning_effort": "high"})
             result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
             self.assertEqual(result["validation_status"], "INVALID", result["errors"])
             self.assertRegex("\n".join(result["errors"]), r"judge_metadata drift")
 
         with self.subTest(case="same temperature, different reasoning effort"):
-            for record in records:
-                record["judge_metadata"]["temperature"] = 0.0
+            runs = make_runs(
+                {**base_meta, "temperature": 0.0},
+                {**base_meta, "reasoning_effort": "high", "temperature": 0.0},
+            )
             result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
             self.assertRegex("\n".join(result["errors"]), r"judge_metadata drift")
 
         with self.subTest(case="same reasoning effort, different temperature"):
-            records[1]["judge_metadata"].update(reasoning_effort="medium", temperature=0.5)
+            runs = make_runs(
+                {**base_meta, "temperature": 0.0},
+                {**base_meta, "temperature": 0.5},
+            )
             result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
             self.assertRegex("\n".join(result["errors"]), r"judge_metadata drift")
 
         with self.subTest(case="non-string reasoning effort"):
-            for record in records:
-                record["judge_metadata"].update(reasoning_effort=3, temperature=0.0)
+            bad_meta = {**base_meta, "reasoning_effort": 3, "temperature": 0.0}
+            runs = make_runs(bad_meta, bad_meta)
             result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
             self.assertRegex("\n".join(result["errors"]), r"missing complete pinned judge_metadata")
 
         with self.subTest(case="neither setting"):
-            for record in records:
-                del record["judge_metadata"]["temperature"], record["judge_metadata"]["reasoning_effort"]
+            no_setting = {k: v for k, v in base_meta.items() if k != "reasoning_effort"}
+            runs = make_runs(no_setting, no_setting)
             result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
             self.assertRegex("\n".join(result["errors"]), r"missing complete pinned judge_metadata")
 
