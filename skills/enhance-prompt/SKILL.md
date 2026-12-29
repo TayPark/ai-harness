@@ -63,7 +63,7 @@ A prompt cannot guarantee a rule. When a rule allows no exceptions, keep it in t
 ## Output
 
 1. The stage and the first verdict that applies:
-   - `NEEDS_DECISION`: a question from step 5 is open.
+   - `NEEDS_DECISION`: any question is open.
    - `ENHANCED`: the text changed in any way, including redaction or an `UNVERIFIED` mark.
    - `PASS_THROUGH`: the original text is returned unchanged.
 2. The prompt in one fenced block, if there is one.
