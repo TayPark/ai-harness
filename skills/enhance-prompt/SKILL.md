@@ -24,7 +24,7 @@ Turn a draft request into the shortest prompt that lets a coding agent do the ri
    - Proposed: the draft asks to create it. Keep it.
    - Missing: the draft assumes it exists and it does not. Report that, and ask if it changes the task.
    - Inaccessible: you could not look. Mark it `UNVERIFIED`.
-4. **Decide whether to rewrite.** If no reference is missing and the draft already gives an outcome, the facts the agent cannot discover, and a way to check the result, skip to Output and return it unchanged.
+4. **Decide whether to rewrite.** If nothing was redacted, no reference is missing or inaccessible, and the draft already gives an outcome, the facts the agent cannot discover, and a way to check the result, skip to Output and return it unchanged.
 5. **Resolve gaps.** Sort each gap:
    - Discoverable: look it up.
    - Reversible and low impact: choose a default and list it under Assumptions.
