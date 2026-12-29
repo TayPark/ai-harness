@@ -1,18 +1,19 @@
 # Evidence
 
-Sources checked on 2026-12-29. Papers were read at abstract level only. Most measure bug fixing or code generation, so applying them to the Requirement, Design, Release, and Operation stages is inference. No source here tests this skill.
+Sources checked on 2026-12-29. Papers were read at abstract level, and the figures for CodeScout, CONTRA, the under-specification study, Evaluating AGENTS.md, and Termination Lag were checked against the full text. Most measure bug fixing or code generation, so applying them to the Requirement, Design, Release, and Operation stages is inference. No source here tests this skill.
 
 ## Rules and Their Support
 
 | Rule | Support | Limit |
 | --- | --- | --- |
-| Ground the prompt in the repository first | [CodeScout](https://arxiv.org/abs/2603.05744): exploring the codebase before rewriting the request improved SWE-bench Verified resolution by 20%, up to 27 more issues | Bug-fixing tasks only |
+| Ground the prompt in the repository first | [CodeScout](https://arxiv.org/abs/2603.05744): its full pipeline (scoping, analysis, filtering, synthesis) improved SWE-bench Verified resolution by up to 20% relative, with up to 27 more issues in another configuration. In the ablation study the gains were 7.7-13.1% | Bug fixing only. The gain belongs to the whole pipeline |
+| Keep only relevant repository facts | CodeScout's ablation: without relevance filtering, resolved issues fell from 125, 209, and 207 to 116, 190, and 190 across three models | The relevance test in `SKILL.md` is this skill's adaptation |
 | Ask when a gap changes the result | [Ambig-SWE](https://arxiv.org/abs/2502.13069): interaction improved results on underspecified inputs by up to 74%, but models struggle to tell which inputs are underspecified. [Ask or Assume?](https://arxiv.org/abs/2603.26233): separating gap detection from coding reached a 69.40% resolve rate and beat a single agent | Simulated users |
-| Ask few questions, only behavior-changing ones | [CONTRA](https://arxiv.org/abs/2610.01769): keeping only questions whose answers change program behavior gave the best F1 with all four agents tested. The limit of 3 questions is this skill's choice | One benchmark (ClarifyCodeBench) |
+| Ask few questions, only behavior-changing ones | [CONTRA](https://arxiv.org/abs/2610.01769): filtering by behavioral effect and then choosing each question from earlier answers gave the best F1 with all four agents tested | The method runs generated programs and allows five questions. Judging impact by reading and the limit of 3 are this skill's adaptations |
 | Clarify while the prompt is being written | [Interactive Prompting Assistant](https://arxiv.org/abs/2611.35585): adding this to later clarification improved blocker response by 4.5-13.0 percentage points | Simulated authors, 100 tasks |
-| Pass a sufficient draft through; avoid padding | [Under-specification study](https://arxiv.org/abs/2604.24712): removing detail had near-zero net effect on already rich tasks and sometimes helped by removing misleading cues | Exploratory; code generation, not repository work |
-| Leave out repository overviews | [Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988): context files did not generally raise success and added over 20% cost; overviews did not help, while specific instructions were followed | [Another study](https://arxiv.org/abs/2601.20404) associates AGENTS.md with 28.64% lower median runtime, so keep commands and unusual conventions |
-| Give one check and a stopping point | [Termination Lag](https://arxiv.org/abs/2611.14960): agents kept working after a correct patch, and 1-8% of the time undid it | The paper measures the lag; it does not test this wording |
+| Pass a sufficient draft through; avoid padding | [Under-specification study](https://arxiv.org/abs/2604.24712): removing detail had near-zero net effect on already rich tasks, because gains and losses on individual tasks cancelled out | It did not compare passing a prompt through with enhancing it; `PASS_THROUGH` is a design inference |
+| Leave out repository overviews | [Evaluating AGENTS.md](https://arxiv.org/abs/2602.11988): generated context files added 20-23% average cost without a significant change in success. Developer-written files added at most 19% cost, with a 2.4% average gain that was not significant. Overviews did not help; specific instructions were followed | [Another study](https://arxiv.org/abs/2601.20404) associates AGENTS.md with 28.64% lower median runtime, so keep commands and unusual conventions |
+| Name the checks and a stopping point | [Termination Lag](https://arxiv.org/abs/2611.14960): agents kept working after a correct patch, and 1-8% of the runs that reached one ended with an incorrect patch | The paper measures the lag; it does not say how many checks are best |
 | Separate evidence from claims at each stage | [SDLC survey of coding agents](https://arxiv.org/abs/2612.11858): benchmarks give more direct evidence for tested outcomes than for process trustworthiness | Survey of 344 studies, not an experiment |
 
 ## Vendor Guidance
