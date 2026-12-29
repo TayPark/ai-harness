@@ -42,7 +42,7 @@ Done when a new test covers discard-and-return and `npm test -- profile` passes.
 ## Debugging
 
 Must supply: exact error text, reproduction steps, expected and actual behavior, when it started, and what was already ruled out.
-Done when: a test fails before the fix for the reported reason and passes after it.
+Done when: for a fix, a test fails before it for the reported reason and passes after it. For diagnosis only, the cause is shown by evidence and no code changes.
 Watch for: a guessed cause written as fact; label it as the reporter's hypothesis. If the code does the reported thing on purpose, the request is a policy change: say so and ask for the new policy.
 
 ```text
@@ -56,7 +56,7 @@ If you cannot reproduce it, stop and report what you tried.
 
 Must supply: the exact revision, the requirements to judge against, and the severity that matters.
 Done when: every requirement has a verdict with evidence, and checks that did not run are marked as such.
-Watch for: handing the reviewer the author's conclusions. Give it the diff and the specification. Without a severity limit, a reviewer tends to report trivia.
+Watch for: handing the reviewer the author's conclusions. Give it the diff and the specification in a fresh context that does not inherit the author's conversation. Without a severity limit, a reviewer tends to report trivia.
 
 ```text
 Review commit 3f2a91c against docs/specs/rate-limit.md. Read-only; use a fresh context.
@@ -67,7 +67,7 @@ Report only gaps that affect correctness, security, or a stated requirement; ski
 ## Release
 
 Must supply: the target environment, the approved version, the rollback path, and which actions need a person.
-Done when: preflight checks have recorded results and the agent stops before the first irreversible action that lacks approval.
+Done when: preflight checks have recorded results and the authorized actions are complete and confirmed in the target environment. Without approval, the agent stops before the first irreversible action.
 Watch for: "deploy it" with no environment. Ask; never assume production.
 
 ```text
@@ -93,6 +93,6 @@ Propose containment and a permanent fix separately, each with its risk. If the e
 Apply these outside the pasted prompt unless noted. Check the current vendor guide before relying on a model-specific behavior.
 
 - Long autonomous run: put the outcome, its check, and one constraint into the host's goal feature if it has one (`/goal` in Claude Code and Codex).
-- Reviewer or subagent: it has not seen the conversation, so the prompt must stand alone.
+- Reviewer or subagent: write the prompt to stand alone. Some hosts can fork the conversation into a subagent; do not use a fork for independent review.
 - Rules that apply to every task: suggest `AGENTS.md` or `CLAUDE.md` instead of repeating them in each prompt.
 - Prompts carried over from an older model: remove one legacy instruction at a time and compare results on the same tasks.
