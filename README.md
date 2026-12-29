@@ -4,7 +4,7 @@ A single-source-of-truth (SSOT) multi-agent harness and skill library for **Anti
 
 ![TayPark AI Harness Architecture](docs/assets/harness-overview.jpg)
 
-[`harness/`](harness/) holds the cross-host core rules, role contracts, host overrides, and sync/validation CLI ([`harness/scripts/harness.py`](harness/scripts/harness.py)). [`skills/`](skills/) holds every packaged skill (15 packaged locally + 3 lockfile-tracked upstream = 18 synced skills). Repository-wide checks live in [`scripts/`](scripts/) and [`tests/`](tests/).
+[`harness/`](harness/) holds the cross-host core rules, role contracts, host overrides, and sync/validation CLI ([`harness/scripts/harness.py`](harness/scripts/harness.py)). [`skills/`](skills/) holds every packaged skill (16 packaged locally + 3 lockfile-tracked upstream = 19 synced skills). Repository-wide checks live in [`scripts/`](scripts/) and [`tests/`](tests/).
 
 ## Architecture Overview
 
@@ -77,6 +77,7 @@ Independent of the runtime `Orchestrator`, the **SSOT Foundation CLI** (`harness
 
 | Skill | Use it when |
 | --- | --- |
+| [`enhance-prompt`](skills/enhance-prompt/SKILL.md) | You want a rough engineering request rewritten into a repository-grounded prompt matched to its SDLC stage. |
 | [`interview-for-requirements`](skills/interview-for-requirements/SKILL.md) | You need to clarify software requirements before planning. |
 | [`root-cause-analysis`](skills/root-cause-analysis/SKILL.md) | You need evidence-bound 5 Whys causal analysis across Analyze, Design, Implement, Verify, or Operate stages to separate symptoms from systemic root causes. |
 | [`sdlc-stage-rubrics`](skills/sdlc-stage-rubrics/SKILL.md) | You need risk-tiered binary PASS/FAIL rubrics, non-compensatory hard-fail gates, and domain profiles (AI, Data Pipeline, Systems Integration) across Requirement, Implementation, Verification, and Operation. |
@@ -203,6 +204,7 @@ Every packaged skill enforces explicit activation boundaries and pre-flight gate
 | `ask-to-chatgpt` | Single-shot Web ChatGPT query via Aside CLI | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm Aside CLI, login, and highest reasoning before sending; never substitute models silently |
 | `ask-to-gemini` | Single-shot Web Gemini (`Neon High`) query via Aside CLI | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm Aside CLI, login, Chat mode, and `Neon` + `High` before sending; use Quill-safe `insertText` |
 | `debate-models` | High-stakes decision needing 2-node ACH falsification (up to 3 rounds) | Single-shot lookup (`ask-to-*`) or rubric scoring (`evaluate-with-rubric`) | Explicitly declare Peer A, Peer B, and transport (`web-pair` vs `local-pair` vs `hybrid-pair`) before Round 1 |
+| `enhance-prompt` | Rewriting a rough request into a grounded, stage-matched prompt for a coding agent | Full requirements elicitation (`interview-for-requirements`), specification gating (`sdd-02`), or executing the draft's task | Inspect the repository read-only; never invent requirements, paths, or targets; return `PASS_THROUGH` when the draft is already sufficient |
 | `evaluate-with-rubric` | Reproducible binary Pass/Fail rubric evaluation of a file or directory | Unstructured Q&A (`ask-to-*`) or open-ended debate (`debate-models`) | Pass deterministic checks first; declare critic backend; inspect packet before sharing; validate JSON locally |
 | `interview-for-requirements` | Unclear goals, flows, constraints, acceptance criteria, or hidden system context | Requirements are already clear, or structured tutoring (`socratic-tutor`) | Inspect system facts read-only first; enforce 5-label provenance (`OBSERVED_FACT` separate from `R-NN`) and Slice 1 IDs before `sdd-01`/`sdd-02` |
 | `root-cause-analysis` | Surface request masks a deeper bottleneck, recurring defect/test failure, or production incident needing 5 Whys causal analysis | Full scope elicitation (`interview-for-requirements`), 2-model debate (`debate-models`), or rubric scoring (`evaluate-with-rubric`) | Inspect evidence read-only; never chain two unverified `HYPOTHESIS` links; pass reverse-causality check before prescribing fixes |
