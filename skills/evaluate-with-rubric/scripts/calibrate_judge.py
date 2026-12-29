@@ -102,18 +102,22 @@ def _validate_splits_and_leakage(cases: list[dict[str, Any]], errors: list[str])
 def _judge_pin_key(meta: Any) -> tuple[Any, ...] | None:
     if not isinstance(meta, dict):
         return None
-    required = ("model_id", "model_version", "prompt_sha256", "rubric_sha256", "temperature")
-    if any(k not in meta for k in required):
+    required = ("model_id", "model_version", "prompt_sha256", "rubric_sha256")
+    if any(k not in meta for k in required) or not {"temperature", "reasoning_effort"} & set(meta):
         return None
-    temp = meta["temperature"]
-    if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not math.isfinite(temp):
+    temp = meta.get("temperature")
+    if "temperature" in meta and (isinstance(temp, bool) or not isinstance(temp, (int, float)) or not math.isfinite(temp)):
+        return None
+    effort = meta.get("reasoning_effort")
+    if "reasoning_effort" in meta and (not isinstance(effort, str) or not effort.strip()):
         return None
     return (
         meta["model_id"],
         meta["model_version"],
         meta["prompt_sha256"],
         meta["rubric_sha256"],
-        float(temp),
+        None if temp is None else float(temp),
+        effort,
     )
 
 

@@ -17,7 +17,7 @@
 3. dimension 상태는 `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, `NOT_APPLICABLE` 중 하나로만 기록하세요. 근거가 부족하면 `INSUFFICIENT_EVIDENCE`를 사용하세요.
 4. rubric에서 `applicability: "optional"`인 항목만 `NOT_APPLICABLE`로 표시하세요.
 5. 채번 항목(`REQ-01` ↔ `PLAN-01` ↔ `IMPL-01` ↔ `VER-01` ↔ `OP-01`)이 존재하면 장문 전체 요약 대신 동일 채번 슬라이스만 대조해 `alignment_slices`에 이진 판정하세요.
-6. `judge_metadata`에 실제 모델 ID, 모델 버전, 프롬프트 SHA-256, 패킷의 `rubric_sha256`, `temperature`를 빠짐없이 기록하세요.
+6. `judge_metadata`에 실제 모델 ID, 모델 버전, 프롬프트 SHA-256, 패킷의 `rubric_sha256`을 빠짐없이 기록하세요. 추론 설정은 `reasoning_effort`로 기록하고, `temperature`는 실제로 설정한 모델에서만 기록하세요. 둘 중 하나는 필수입니다.
 7. 선택적 `run_telemetry`를 기록할 때 `blocking_deterministic_checks_passed`가 `false`이면 `summary.decision`을 `PASS`로 설정할 수 없습니다.
 8. 지정한 v2 보고서 JSON만 출력하세요. Markdown 코드 펜스를 쓰지 마세요.
 
@@ -37,7 +37,7 @@
     "model_version": "<pinned model version>",
     "prompt_sha256": "<64 lowercase hex sha256 of this prompt>",
     "rubric_sha256": "<packet rubric_sha256>",
-    "temperature": 0.0
+    "reasoning_effort": "<configured effort>"
   },
   "run_telemetry": {
     "blocking_deterministic_checks_passed": true,

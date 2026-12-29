@@ -628,8 +628,8 @@ _V2_REQUIRED_KEYS = {
     "judge_metadata", "dimensions", "critical_conditions", "summary",
 }
 _V2_OPTIONAL_KEYS = {"run_telemetry", "alignment_slices"}
-_JUDGE_META_REQUIRED = {"model_id", "model_version", "prompt_sha256", "rubric_sha256", "temperature"}
-_JUDGE_META_OPTIONAL = {"provider", "reasoning_effort", "run_index"}
+_JUDGE_META_REQUIRED = {"model_id", "model_version", "prompt_sha256", "rubric_sha256"}
+_JUDGE_META_OPTIONAL = {"provider", "reasoning_effort", "run_index", "temperature"}
 _TELEMETRY_KEYS = {
     "blocking_deterministic_checks_passed", "non_blocking_warnings",
     "input_tokens", "output_tokens", "latency_ms", "cost_usd",
@@ -660,9 +660,12 @@ def _validate_judge_metadata(meta: Any, packet_rubric_sha: str, errors: list[str
             errors.append(f"judge_metadata.{field} must be a 64-character lowercase hex sha256")
     if isinstance(meta.get("rubric_sha256"), str) and meta["rubric_sha256"] != packet_rubric_sha:
         errors.append("judge_metadata.rubric_sha256 does not match packet rubric_sha256")
-    temp = meta.get("temperature")
-    if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not math.isfinite(temp) or not 0 <= temp <= 2:
-        errors.append("judge_metadata.temperature must be a finite number from 0 through 2")
+    if "temperature" not in meta and "reasoning_effort" not in meta:
+        errors.append("judge_metadata must record reasoning_effort or temperature")
+    if "temperature" in meta:
+        temp = meta["temperature"]
+        if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not math.isfinite(temp) or not 0 <= temp <= 2:
+            errors.append("judge_metadata.temperature must be a finite number from 0 through 2")
     if "run_index" in meta:
         idx = meta["run_index"]
         if isinstance(idx, bool) or not isinstance(idx, int) or idx < 1:

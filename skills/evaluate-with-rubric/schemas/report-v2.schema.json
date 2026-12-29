@@ -74,8 +74,11 @@
         "model_id",
         "model_version",
         "prompt_sha256",
-        "rubric_sha256",
-        "temperature"
+        "rubric_sha256"
+      ],
+      "anyOf": [
+        {"required": ["reasoning_effort"]},
+        {"required": ["temperature"]}
       ],
       "properties": {
         "provider": {
@@ -92,7 +95,8 @@
         },
         "reasoning_effort": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "\\S"
         },
         "prompt_sha256": {
           "type": "string",

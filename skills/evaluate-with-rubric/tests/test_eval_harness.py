@@ -105,6 +105,45 @@ def _make_dataset(n_test: int = 100, *, leak_hash: bool = False) -> dict:
 
 
 class TestV2ReportAndStrictJson(unittest.TestCase):
+    def _judge_metadata_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "app.py"
+            sample.write_text("x = 1\n", encoding="utf-8")
+            packet = common.make_packet(
+                sample, "code", "Review", common.load_json(RUBRIC_PATH), "2026-11-24T00:00:00Z"
+            )
+        for name, settings, valid in (
+            ("reasoning effort only", {"reasoning_effort": "medium"}, True),
+            ("temperature only", {"temperature": 0.2}, True),
+            ("both settings", {"reasoning_effort": "medium", "temperature": 0.2}, True),
+            ("neither setting", {}, False),
+            ("blank reasoning effort", {"reasoning_effort": " "}, False),
+            ("null temperature", {"reasoning_effort": "medium", "temperature": None}, False),
+            ("boolean temperature", {"reasoning_effort": "medium", "temperature": True}, False),
+            ("temperature below zero", {"reasoning_effort": "medium", "temperature": -0.1}, False),
+            ("temperature above two", {"reasoning_effort": "medium", "temperature": 2.1}, False),
+        ):
+            report = _sample_v2_report(packet)
+            del report["judge_metadata"]["temperature"]
+            report["judge_metadata"].update(settings)
+            yield name, packet, report, valid
+
+    def test_v2_validator_judge_metadata_settings(self) -> None:
+        for name, packet, report, valid in self._judge_metadata_cases():
+            with self.subTest(case=name):
+                errors, _, _ = common.evaluate_report_v2(packet, report)
+                self.assertEqual(not errors, valid, errors)
+
+    def test_v2_schema_judge_metadata_settings(self) -> None:
+        from jsonschema import Draft202012Validator
+
+        schema_path = SCRIPTS_DIR.parent / "schemas" / "report-v2.schema.json"
+        validator = Draft202012Validator(common.load_json(schema_path))
+        for name, _, report, valid in self._judge_metadata_cases():
+            with self.subTest(case=name):
+                errors = [error.message for error in validator.iter_errors(report)]
+                self.assertEqual(not errors, valid, errors)
+
     def test_v1_rejects_v2_fields_while_v2_accepts(self) -> None:
         rubric = common.load_json(RUBRIC_PATH)
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,6 +207,55 @@ class TestV2ReportAndStrictJson(unittest.TestCase):
 
 
 class TestCalibrateJudge(unittest.TestCase):
+    def test_calibration_pins_reasoning_effort_and_detects_drift(self) -> None:
+        dataset = _make_dataset(2)
+        meta = {
+            "model_id": "judge-x",
+            "model_version": "v1",
+            "prompt_sha256": dataset["prompt_sha256"],
+            "rubric_sha256": dataset["rubric_sha256"],
+            "reasoning_effort": "medium",
+        }
+        records = [
+            {"item_id": case["item_id"], "predicted_label": case["expected_label"], "judge_metadata": dict(meta)}
+            for case in dataset["cases"]
+            if case["split"] == "test"
+        ]
+        runs = {"dataset_sha256": dataset["dataset_sha256"], "records": records}
+
+        with self.subTest(case="same reasoning effort"):
+            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            self.assertEqual(result["validation_status"], "VALID", result["errors"])
+
+        with self.subTest(case="different reasoning effort"):
+            records[1]["judge_metadata"]["reasoning_effort"] = "high"
+            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            self.assertEqual(result["validation_status"], "INVALID", result["errors"])
+            self.assertRegex("\n".join(result["errors"]), r"judge_metadata drift")
+
+        with self.subTest(case="same temperature, different reasoning effort"):
+            for record in records:
+                record["judge_metadata"]["temperature"] = 0.0
+            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            self.assertRegex("\n".join(result["errors"]), r"judge_metadata drift")
+
+        with self.subTest(case="same reasoning effort, different temperature"):
+            records[1]["judge_metadata"].update(reasoning_effort="medium", temperature=0.5)
+            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            self.assertRegex("\n".join(result["errors"]), r"judge_metadata drift")
+
+        with self.subTest(case="non-string reasoning effort"):
+            for record in records:
+                record["judge_metadata"].update(reasoning_effort=3, temperature=0.0)
+            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            self.assertRegex("\n".join(result["errors"]), r"missing complete pinned judge_metadata")
+
+        with self.subTest(case="neither setting"):
+            for record in records:
+                del record["judge_metadata"]["temperature"], record["judge_metadata"]["reasoning_effort"]
+            result = calibrate_judge.calibrate(dataset, runs, allow_small_sample=True)
+            self.assertRegex("\n".join(result["errors"]), r"missing complete pinned judge_metadata")
+
     def test_certified_calibration_and_exploratory_small_sample(self) -> None:
         dataset = _make_dataset(100)
         meta = {
