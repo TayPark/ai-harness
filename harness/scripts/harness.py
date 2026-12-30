@@ -1177,6 +1177,171 @@ SECRET_VALUE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"((?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY)\s*=\s*)[^\s\"'&;]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----"), "[REDACTED]"),
 )
+HARNESS_LOCK_SCHEMA_VERSION = "1.0"
+DEFAULT_HARNESS_REPO_URL = "https://github.com/TayPark/ai-harness.git"
+HARNESS_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+LOCK_PERSONAL_PATH_RE = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[^\\\s]+)")
+
+
+def _current_harness_head_sha() -> str | None:
+    if not (REPO_ROOT / ".git").exists():
+        return None
+    res = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    sha = res.stdout.strip()
+    return sha if HARNESS_COMMIT_SHA_RE.fullmatch(sha) else None
+
+
+def project_init(
+    repo_root: Path,
+    *,
+    repo_url: str = DEFAULT_HARNESS_REPO_URL,
+    commit_sha: str | None = None,
+    skills: list[str] | None = None,
+    write_agents_md: bool = True,
+    force: bool = False,
+) -> dict[str, Any]:
+    root = repo_root.resolve()
+    clean_url = repo_url.strip()
+    if not clean_url or LOCK_PERSONAL_PATH_RE.search(clean_url):
+        raise ValueError(f"invalid or non-portable repo_url: {repo_url!r}")
+
+    pinned_sha = (commit_sha or _current_harness_head_sha() or "").strip()
+    if not HARNESS_COMMIT_SHA_RE.fullmatch(pinned_sha):
+        raise ValueError(f"invalid or missing commit_sha: {pinned_sha!r}")
+
+    clean_skills = sorted({s.strip() for s in (skills or []) if s and s.strip()})
+    created: list[str] = []
+    skipped: list[str] = []
+
+    ai_dir = root / ".ai-harness"
+    mem_dir = ai_dir / "memory"
+    handoff_dir = ai_dir / "handoffs"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+    handoff_dir.mkdir(parents=True, exist_ok=True)
+
+    lock_path = ai_dir / "harness.lock.json"
+    lock_payload = {
+        "schema_version": HARNESS_LOCK_SCHEMA_VERSION,
+        "repo_url": clean_url,
+        "commit_sha": pinned_sha,
+        "skills": clean_skills,
+    }
+    atomic_write_json(lock_path, lock_payload)
+    created.append(".ai-harness/harness.lock.json")
+
+    index_path = mem_dir / "INDEX.md"
+    if force or not index_path.exists():
+        atomic_write_text(
+            index_path,
+            "# Project Memory Index\n\n"
+            "Keep this index <= 2 KB. Add topic files under `.ai-harness/memory/<topic>.md`.\n",
+        )
+        created.append(".ai-harness/memory/INDEX.md")
+    else:
+        skipped.append(".ai-harness/memory/INDEX.md")
+
+    gitkeep_path = handoff_dir / ".gitkeep"
+    if not gitkeep_path.exists():
+        atomic_write_text(gitkeep_path, "")
+        created.append(".ai-harness/handoffs/.gitkeep")
+    else:
+        skipped.append(".ai-harness/handoffs/.gitkeep")
+
+    agents_path = root / "AGENTS.md"
+    if write_agents_md:
+        if force or not agents_path.exists():
+            atomic_write_text(
+                agents_path,
+                "# Project Agent Instructions\n\n"
+                "- Read `.ai-harness/memory/INDEX.md` first for project-specific invariants and constraints.\n"
+                "- Sync active cross-session handoffs on the working branch at `.ai-harness/handoffs/<slug>.md`.\n"
+                "- External harness SSOT pin: `.ai-harness/harness.lock.json` (works in local and cloud sessions).\n",
+            )
+            created.append("AGENTS.md")
+        else:
+            skipped.append("AGENTS.md")
+
+    return {
+        "repo": str(root),
+        "lock_file": ".ai-harness/harness.lock.json",
+        "commit_sha": pinned_sha,
+        "created": created,
+        "skipped": skipped,
+    }
+
+
+def verify_project_lock(
+    repo_root: Path,
+    *,
+    expected_sha: str | None = None,
+) -> tuple[bool, list[str], list[str], dict[str, Any]]:
+    root = repo_root.resolve()
+    errors: list[str] = []
+    warnings: list[str] = []
+    lock_data: dict[str, Any] = {}
+
+    lock_path = root / ".ai-harness" / "harness.lock.json"
+    if not (lock_path.exists() or lock_path.is_symlink()):
+        return False, [".ai-harness/harness.lock.json: missing lockfile"], [], {}
+
+    if lock_path.is_symlink() and not lock_path.resolve().is_relative_to(root):
+        errors.append(".ai-harness/harness.lock.json: symlink escapes repository root")
+    else:
+        try:
+            raw = json.loads(lock_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            errors.append(f".ai-harness/harness.lock.json: invalid JSON ({exc})")
+            raw = None
+
+        if raw is not None:
+            if not isinstance(raw, dict):
+                errors.append(".ai-harness/harness.lock.json: root must be a JSON object")
+            else:
+                lock_data = raw
+                if raw.get("schema_version") != HARNESS_LOCK_SCHEMA_VERSION:
+                    errors.append(
+                        f".ai-harness/harness.lock.json: schema_version must be {HARNESS_LOCK_SCHEMA_VERSION!r}"
+                    )
+                repo_url = raw.get("repo_url")
+                if not isinstance(repo_url, str) or not repo_url.strip():
+                    errors.append(".ai-harness/harness.lock.json: 'repo_url' must be a non-empty string")
+                elif LOCK_PERSONAL_PATH_RE.search(repo_url):
+                    errors.append(".ai-harness/harness.lock.json: 'repo_url' contains a personal absolute path")
+
+                commit_sha = raw.get("commit_sha")
+                if not isinstance(commit_sha, str) or not HARNESS_COMMIT_SHA_RE.fullmatch(commit_sha.strip()):
+                    errors.append(".ai-harness/harness.lock.json: 'commit_sha' must be a 7-40 hex SHA")
+                elif expected_sha and commit_sha.strip() != expected_sha.strip():
+                    warnings.append(
+                        f".ai-harness/harness.lock.json: commit_sha {commit_sha.strip()} differs from expected {expected_sha.strip()}"
+                    )
+
+                skills_val = raw.get("skills")
+                if not isinstance(skills_val, list) or any(
+                    not isinstance(s, str) or not s.strip() for s in skills_val
+                ):
+                    errors.append(".ai-harness/harness.lock.json: 'skills' must be a list of non-empty strings")
+
+    for rel in (".ai-harness/memory/INDEX.md", "AGENTS.md"):
+        cand = root / rel
+        if cand.is_file() and not (cand.is_symlink() and not cand.resolve().is_relative_to(root)):
+            try:
+                text = cand.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                errors.append(f"{rel}: unreadable UTF-8 file ({exc})")
+                continue
+            for lineno, line in enumerate(text.splitlines(), start=1):
+                if LOCK_PERSONAL_PATH_RE.search(line):
+                    errors.append(f"{rel}:{lineno}: personal absolute path found")
+
+    return len(errors) == 0, errors, warnings, lock_data
 
 
 def _is_secret_path(path: Path) -> bool:
@@ -2813,6 +2978,20 @@ def main(argv: list[str] | None = None) -> int:
     p_update_state.add_argument("--cost-usd", type=float, default=None, help="Set cost_usd amount")
     p_update_state.add_argument("--elapsed-s", type=float, default=None, help="Set elapsed_s duration")
 
+    p_proj_init = sub.add_parser("project-init", help="Bootstrap portable .ai-harness lockfile and memory layout")
+    p_proj_init.add_argument("--repo", default=".", help="Target repository directory (default: cwd)")
+    p_proj_init.add_argument("--repo-url", default=DEFAULT_HARNESS_REPO_URL, help="External ai-harness repository URL")
+    p_proj_init.add_argument("--commit-sha", default=None, help="Pinned ai-harness commit SHA (default: current HEAD)")
+    p_proj_init.add_argument("--skills", nargs="*", default=None, help="Optional skill names to record in lockfile")
+    p_proj_init.add_argument("--no-agents-md", action="store_true", help="Do not create root AGENTS.md")
+    p_proj_init.add_argument("--force", action="store_true", help="Overwrite existing INDEX.md and AGENTS.md")
+    p_proj_init.add_argument("--json", dest="emit_json", action="store_true", help="Emit JSON output")
+
+    p_proj_verify = sub.add_parser("project-verify", help="Verify .ai-harness/harness.lock.json and portability")
+    p_proj_verify.add_argument("--repo", default=".", help="Target repository directory (default: cwd)")
+    p_proj_verify.add_argument("--check-drift", action="store_true", help="Warn when lockfile SHA differs from local HEAD")
+    p_proj_verify.add_argument("--json", dest="emit_json", action="store_true", help="Emit JSON output")
+
     args = parser.parse_args(argv)
     home = Path(args.home).expanduser().resolve() if hasattr(args, "home") else Path.home().resolve()
 
@@ -2933,6 +3112,37 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps({"run_id": args.run_id, "state_file": str(st_path), "state": state}, ensure_ascii=False))
         return 0
+    if args.command == "project-init":
+        try:
+            res = project_init(
+                Path(args.repo),
+                repo_url=args.repo_url,
+                commit_sha=args.commit_sha,
+                skills=args.skills,
+                write_agents_md=not args.no_agents_md,
+                force=args.force,
+            )
+        except (ValueError, OSError) as exc:
+            print(f"FAIL: {exc}", file=sys.stderr)
+            return 1
+        if args.emit_json:
+            print(json.dumps(res, ensure_ascii=False))
+        else:
+            print(f"PASS: initialized {res['lock_file']} (commit_sha={res['commit_sha']})")
+        return 0
+    if args.command == "project-verify":
+        expected_sha = _current_harness_head_sha() if args.check_drift else None
+        ok, errs, warns, lock_data = verify_project_lock(Path(args.repo), expected_sha=expected_sha)
+        if args.emit_json:
+            print(json.dumps({"ok": ok, "errors": errs, "warnings": warns, "lock": lock_data}, ensure_ascii=False))
+        else:
+            for warn in warns:
+                print(f"[warn] {warn}", file=sys.stderr)
+            for err in errs:
+                print(f"FAIL: {err}", file=sys.stderr)
+            if ok:
+                print(f"PASS: verified .ai-harness/harness.lock.json (commit_sha={lock_data.get('commit_sha')})")
+        return 0 if ok else 1
     if args.command == "install":
         cmd_backup(home)
         if not args.skip_upstream:

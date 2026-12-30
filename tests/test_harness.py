@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -2220,6 +2221,93 @@ class HarnessHardeningTests(unittest.TestCase):
 class _Denied:
     def is_file(self) -> bool:
         raise PermissionError(1, "Operation not permitted")
+
+
+class ProjectBootstrapTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "project"
+        self.repo.mkdir()
+        self.empty_home = self.root / "empty-home"
+        self.empty_home.mkdir()
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_project_init_creates_portable_layout_in_clean_home(self) -> None:
+        with mock.patch.dict(os.environ, {"HOME": str(self.empty_home)}):
+            res = harness.project_init(
+                self.repo,
+                commit_sha="a" * 40,
+                skills=["anti-slop", "sdd-01"],
+            )
+        self.assertEqual(res["commit_sha"], "a" * 40)
+        lock_file = self.repo / ".ai-harness" / "harness.lock.json"
+        self.assertTrue(lock_file.is_file())
+        lock_data = json.loads(lock_file.read_text(encoding="utf-8"))
+        self.assertEqual(lock_data["schema_version"], "1.0")
+        self.assertEqual(lock_data["skills"], ["anti-slop", "sdd-01"])
+        self.assertTrue((self.repo / ".ai-harness" / "memory" / "INDEX.md").is_file())
+        self.assertTrue((self.repo / ".ai-harness" / "handoffs" / ".gitkeep").is_file())
+        self.assertTrue((self.repo / "AGENTS.md").is_file())
+
+        ok, errs, warns, _ = harness.verify_project_lock(self.repo, expected_sha="a" * 40)
+        self.assertTrue(ok, errs)
+        self.assertEqual(errs, [])
+        self.assertEqual(warns, [])
+
+    def test_project_init_preserves_existing_agents_md_unless_forced(self) -> None:
+        (self.repo / "AGENTS.md").write_text("# Custom\nKeep me.\n", encoding="utf-8")
+        harness.project_init(self.repo, commit_sha="b" * 7)
+        self.assertEqual((self.repo / "AGENTS.md").read_text(encoding="utf-8"), "# Custom\nKeep me.\n")
+
+        harness.project_init(self.repo, commit_sha="b" * 7, force=True)
+        self.assertIn(".ai-harness/harness.lock.json", (self.repo / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_verify_project_lock_drift_and_error_cases(self) -> None:
+        ok_missing, errs_missing, _, _ = harness.verify_project_lock(self.repo)
+        self.assertFalse(ok_missing)
+        self.assertIn("missing lockfile", "\n".join(errs_missing))
+
+        harness.project_init(self.repo, commit_sha="c" * 40)
+        ok_drift, errs_drift, warns_drift, _ = harness.verify_project_lock(self.repo, expected_sha="d" * 40)
+        self.assertTrue(ok_drift, errs_drift)
+        self.assertEqual(len(warns_drift), 1)
+        self.assertIn("differs from expected", warns_drift[0])
+
+        personal_url = "/" + "Users" + "/alice/ai-harness"
+        (self.repo / ".ai-harness" / "harness.lock.json").write_text(
+            json.dumps({"schema_version": "9.9", "repo_url": personal_url, "commit_sha": "bad", "skills": "none"}),
+            encoding="utf-8",
+        )
+        ok_bad, errs_bad, _, _ = harness.verify_project_lock(self.repo)
+        self.assertFalse(ok_bad)
+        joined = "\n".join(errs_bad)
+        self.assertIn("schema_version", joined)
+        self.assertIn("personal absolute path", joined)
+        self.assertIn("7-40 hex SHA", joined)
+        self.assertIn("'skills' must be a list", joined)
+
+    def test_project_init_and_verify_cli(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc_init = harness.main(
+                ["project-init", "--repo", str(self.repo), "--commit-sha", "e" * 40, "--json"]
+            )
+        self.assertEqual(rc_init, 0)
+        init_out = json.loads(buf.getvalue())
+        self.assertEqual(init_out["commit_sha"], "e" * 40)
+
+        buf2 = io.StringIO()
+        with redirect_stdout(buf2):
+            rc_verify = harness.main(["project-verify", "--repo", str(self.repo), "--json"])
+        self.assertEqual(rc_verify, 0)
+        self.assertTrue(json.loads(buf2.getvalue())["ok"])
+
+        personal_path = "/" + "Users" + "/bob/secret"
+        (self.repo / "AGENTS.md").write_text(f"Path: {personal_path}\n", encoding="utf-8")
+        self.assertEqual(harness.main(["project-verify", "--repo", str(self.repo)]), 1)
 
 
 if __name__ == "__main__":
