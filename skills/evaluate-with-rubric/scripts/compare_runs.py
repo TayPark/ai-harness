@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import random
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -437,6 +438,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-inconsistency-rate", type=float, default=0.15)
     parser.add_argument("--max-chars", type=int, help="Optional non-destructive output character budget.")
     parser.add_argument("--gate-config", type=Path, help="Optional per-category non-compensatory gate JSON.")
+    parser.add_argument(
+        "--mode",
+        choices=("analysis", "gate"),
+        default="analysis",
+        help="analysis: fail only on INVALID/FAIL_GATE. gate: also fail on STATISTICAL_REGRESSION, DESCRIPTIVE_ONLY, or baseline items without a valid candidate result.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -462,8 +469,15 @@ def main(argv: list[str] | None = None) -> int:
         gate_config=gate_cfg,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False))
-    if result["validation_status"] != "VALID" or result["comparison_verdict"] == "FAIL_GATE":
+    verdict = result["comparison_verdict"]
+    if result["validation_status"] != "VALID" or verdict == "FAIL_GATE":
         return 1
+    if args.mode == "gate":
+        compared = sum(cat["n"] for cat in result["per_category"].values())
+        if result["unmatched_baseline_items"] or compared < result["matched_items"]:
+            print("FAIL: gate mode requires a valid result for every baseline item", file=sys.stderr)
+            return 1
+        return 0 if verdict in ("STATISTICAL_WIN", "NO_STATISTICAL_WIN") else 1
     return 0
 
 
