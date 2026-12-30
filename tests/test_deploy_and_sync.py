@@ -101,18 +101,24 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch, changed: s
         assert deploy_mod._check_verdict(work, "main", "T3", path) == (signoff is True)
 
 
-def test_rejects_main_branch(tmp_path: Path) -> None:
+def test_rejects_main_branch(tmp_path: Path, capsys) -> None:
     work, _ = _init_repo_with_remote(tmp_path)
+    # Stay ahead of origin so the "0 commits ahead" check cannot mask a missing branch check.
+    _git(work, "commit", "--allow-empty", "-m", "ahead")
     rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
     assert rc == 1
+    assert "from a feature branch, not 'main'" in capsys.readouterr().err
 
 
-def test_rejects_dirty_worktree(tmp_path: Path) -> None:
+def test_rejects_dirty_worktree(tmp_path: Path, capsys) -> None:
     work, _ = _init_repo_with_remote(tmp_path)
     _git(work, "checkout", "-b", "feat/demo")
+    # Stay ahead of origin so the "0 commits ahead" check cannot mask a missing dirty check.
+    _git(work, "commit", "--allow-empty", "-m", "ahead")
     (work / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
     rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
     assert rc == 1
+    assert "working tree is not clean" in capsys.readouterr().err
 
 
 def test_dry_run_leaves_remote_unchanged(tmp_path: Path) -> None:
@@ -220,3 +226,41 @@ def test_changed_markdown_includes_renamed_files(tmp_path: Path) -> None:
     (work / "NEW.md").write_text(body + "One edited line.\n", encoding="utf-8")
     _git(work, "commit", "-am", "rename and edit guide")
     assert deploy_mod._changed_markdown_files(work, "origin/main") == ["NEW.md"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["scripts/check_test_gaming.py", ".github/workflows/eval-gates.yml", "tests/fixtures/x.json",
+     "skills/evaluate-with-rubric/scripts/compare_runs.py", "scripts/게이트.py", "harness/훅.py",
+     "harness/a\tb.py", 'harness/q"x.py'],
+)
+def test_protected_gate_paths_escalate_to_t2(tmp_path: Path, capsys, changed: str) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/gate")
+    (work / changed).parent.mkdir(parents=True, exist_ok=True)
+    (work / changed).write_text("test")
+    _git(work, "add", changed)
+    _git(work, "commit", "-m", "gate")
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is False
+    assert "raised to T2" in capsys.readouterr().out
+
+
+def test_renaming_a_file_out_of_a_protected_path_escalates(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    (work / "scripts").mkdir()
+    (work / "scripts" / "gate.py").write_text("x = 1\n" * 20)
+    _git(work, "add", ".")
+    _git(work, "commit", "-m", "gate")
+    _git(work, "checkout", "-b", "feat/move")
+    _git(work, "mv", "scripts/gate.py", "gate.py")
+    _git(work, "commit", "-m", "move")
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is False
+
+
+def test_unprotected_path_stays_t1(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/docs")
+    (work / "docs.md").write_text("x")
+    _git(work, "add", "docs.md")
+    _git(work, "commit", "-m", "docs")
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is True

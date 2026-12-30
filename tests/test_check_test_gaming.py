@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Unit tests for scripts/check_test_gaming.py."""
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_test_gaming.py"
 SPEC = importlib.util.spec_from_file_location("check_test_gaming", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
@@ -315,7 +313,3 @@ class GitRepoIntegrationTests(unittest.TestCase):
         )
         code_ok, stdout_ok, _ = self._run_cli("--json")
         self.assertEqual(code_ok, 0, stdout_ok)
-
-
-if __name__ == "__main__":
-    unittest.main()

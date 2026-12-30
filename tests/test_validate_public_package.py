@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Unit tests for scripts/validate_public_package.py using temporary package fixtures."""
 
 from __future__ import annotations
@@ -6,12 +5,10 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "validate_public_package.py"
 SPEC = importlib.util.spec_from_file_location("validate_public_package", SCRIPT)
 vpp = importlib.util.module_from_spec(SPEC)
@@ -173,7 +170,3 @@ class ValidatorFixtureTests(unittest.TestCase):
                 self.assertIn("invalid UI metadata", errors)
         finally:
             vpp.yaml = saved_yaml
-
-
-if __name__ == "__main__":
-    unittest.main()

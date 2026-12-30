@@ -422,6 +422,41 @@ class TestCompareRuns(unittest.TestCase):
         self.assertEqual(res["pairwise"]["missing_orders"], 1)
         self.assertTrue(any("missing reverse-order" in f for f in res["gate_failures"]))
 
+    def test_cli_exit_codes_analysis_vs_gate_mode(self) -> None:
+        import contextlib
+        import io
+
+        def runs(*passed: bool | None) -> dict:
+            return {"records": [
+                {"item_id": f"i-{i}", **({"status": "MISSING"} if p is None else {"passed": p})}
+                for i, p in enumerate(passed)
+            ]}
+
+        ok, collapse = runs(*[True] * 12), runs(*[False] * 12)
+        strict = {"per_category": {"uncategorized": {"max_regression": 0.1}}}
+        # name: (baseline, candidate, gate config, analysis exit, gate exit)
+        cases = {
+            "win": (collapse, ok, None, 0, 0),
+            "no change": (ok, ok, None, 0, 0),
+            "regression": (ok, collapse, None, 0, 1),
+            "descriptive only": (runs(True), runs(False), None, 0, 1),
+            "candidate omits items": (ok, runs(*[True] * 6), None, 0, 1),
+            "candidate items missing": (ok, runs(*[True] * 6, *[None] * 6), None, 0, 1),
+            "small collapse with gate config": (runs(*[True] * 4), runs(*[False] * 4), strict, 1, 1),
+            "invalid": ({"records": []}, ok, None, 1, 1),
+        }
+        for name, (base, cand, config, analysis, gate) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                args = ["--iterations", "200"]
+                for flag, data in (("--baseline", base), ("--candidate", cand), ("--gate-config", config)):
+                    if data is not None:
+                        path = Path(tmp) / f"{flag.strip('-')}.json"
+                        path.write_text(json.dumps(data), encoding="utf-8")
+                        args += [flag, str(path)]
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(compare_runs.main(args), analysis)
+                    self.assertEqual(compare_runs.main([*args, "--mode", "gate"]), gate)
+
 
 if __name__ == "__main__":
     unittest.main()

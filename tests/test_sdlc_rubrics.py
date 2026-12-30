@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Verify the canonical binary SDLC stage rubric and its normative T1-T3 gate evaluator."""
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON_PATH = ROOT / "skills" / "evaluate-with-rubric" / "scripts" / "common.py"
@@ -586,7 +584,3 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
         res_inv = sdlc_gate.evaluate_sdlc_report(inc_report, self.rubric)
         self.assertEqual("INVALID", res_inv["validation_status"])
         self.assertTrue(any("must cite evidence" in e for e in res_inv["errors"]))
-
-
-if __name__ == "__main__":
-    unittest.main()

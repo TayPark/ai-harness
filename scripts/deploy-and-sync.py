@@ -12,6 +12,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HARNESS = runpy.run_path(str(REPO_ROOT / "harness/scripts/harness.py"))
+GAMING = runpy.run_path(str(REPO_ROOT / "scripts/check_test_gaming.py"))
+# Pathspecs, not string checks on output: git quotes tabs, quotes, and non-ASCII in printed paths.
+T2_PATHSPECS = ("harness/", *GAMING["PROTECTED_GATE_PREFIXES"], *sorted(GAMING["PROTECTED_GATE_FILES"]))
 
 
 def _python_exe(repo: Path) -> str:
@@ -41,11 +44,9 @@ def _python_exe(repo: Path) -> str:
 
 
 def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
-    if tier == "T1" and _git_out(repo, [
-        "diff", "--name-only", "--no-renames", f"{base}...HEAD", "--", "harness/", "scripts/deploy-and-sync.py",
-    ]):
+    if tier == "T1" and _git_out(repo, ["diff", "--name-only", "--no-renames", f"{base}...HEAD", "--", *T2_PATHSPECS]):
         tier = "T2"
-        print("Effective risk tier raised to T2 for harness or release changes")
+        print("Effective risk tier raised to T2 for harness, gate, or release changes")
     if path is None:
         if tier == "T1":
             return True
