@@ -16,7 +16,7 @@
 2. dimension 상태는 `PASS`, `FAIL`, `INSUFFICIENT_EVIDENCE`, `NOT_APPLICABLE` 중 하나로만 기록하세요.
 3. `PASS`, `FAIL`, `CLEAR`, `TRIGGERED` 결과는 포함된 `E####` evidence ID를 인용하세요.
 4. 근거가 부족하면 추측하지 말고 `INSUFFICIENT_EVIDENCE`를 사용하세요.
-5. rubric에서 `applicability: "optional"`인 항목만 `NOT_APPLICABLE`로 표시하세요.
+5. rubric에서 `applicability: "optional"`인 항목만 `NOT_APPLICABLE`로 표시하고, 이때 `evidence_refs`는 빈 배열(`[]`)로 두세요.
 6. 채번된 항목(`REQ-01`, `PLAN-01`, `IMPL-01`, `VER-01`, `OP-01`)이 존재하면 동일 채번 슬라이스 단위로 `alignment_slices`를 평가하세요.
 7. `summary`의 카운트(`passed_count`, `failed_blocking_count`, `failed_advisory_count`)와 `decision`을 계산하세요. 로컬 validator가 다시 계산합니다.
 8. 지정한 보고서 JSON만 출력하세요. Markdown 코드 펜스를 쓰지 마세요.

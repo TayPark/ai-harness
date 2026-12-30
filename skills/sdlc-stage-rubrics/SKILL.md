@@ -40,6 +40,32 @@ python3 skills/sdlc-stage-rubrics/scripts/evaluate_sdlc_gate.py \
   --strict-pass
 ```
 
+The second form (overlay) is for T1 and T2 only; T3 needs a native report. An Operation report that does not state `observation_window_complete` stays `PENDING_OBSERVATION`.
+
+| Option | Use |
+| --- | --- |
+| `--observation-complete` / `--observation-incomplete` | State whether the Operation observation window elapsed |
+| `--stale` | The target changed after the evaluation |
+| `--human-signoff` | A person approved this exact target (required for T3) |
+| `--stateless-exemption` | Permit `NOT_APPLICABLE` for the conditional dimensions |
+
+Shape of a native report (list every dimension and critical condition of the stage; this excerpt shows one of each):
+
+```json
+{
+  "schema_version": "3.0",
+  "stage": "verification",
+  "risk_tier": "T2",
+  "stale": false,
+  "observation_window_complete": true,
+  "human_signoff": false,
+  "evidence_records": [{"evidence_id": "E0001"}],
+  "dimensions": [{"id": "V1", "status": "PASS", "evidence_ids": ["E0001"], "rationale": "..."}],
+  "critical_conditions": [{"id": "<condition id>", "status": "CLEAR", "evidence_ids": ["E0001"], "rationale": "..."}],
+  "exceptions": []
+}
+```
+
 ## Usage with Companion Skills
 
 - Local Packet & Validator Workflow (`evaluate-with-rubric`): Pass `rubrics/sdlc-stages.json` as `--rubric` to `create_packet.py` and `validate_report.py` with `--target-type` set to `requirement`, `implementation`, `verification`, or `operation` to enforce snapshot integrity, redaction, evidence IDs, and base binary boundaries. Then run `scripts/evaluate_sdlc_gate.py` with `--stage` and `--risk-tier` to enforce T1/T2/T3 tier-blocking sets, `STALE`, `PENDING_OBSERVATION`, and T3 human sign-off. A `PASS` from `validate_report.py` alone is not a valid T2/T3 SDLC gate pass.
@@ -47,5 +73,5 @@ python3 skills/sdlc-stage-rubrics/scripts/evaluate_sdlc_gate.py \
   - `sdd-01-plan-repository-implementation` / `sdd-02-assess-implementation-spec` -> Requirement (`R1`-`R7`)
   - `sdd-03-execute-implementation-plan` -> Implementation (`I1`-`I7`)
   - `sdd-04-verify-implementation-independently` -> Verification (`V1`-`V7`)
-  - `sdd-05-assess-release-readiness` -> Verification (`V7`/`V-G8`) & pre-publication Operational Readiness
+  - `sdd-05-assess-release-readiness` -> Verification (`V7`) & pre-publication Operational Readiness
   - `sdd-06-operate-and-handover` -> Operation (`O1`-`O7`), 5 Whys incident closure, and team/client handover

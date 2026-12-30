@@ -340,7 +340,7 @@ class TestCalibrateJudge(unittest.TestCase):
         self.assertEqual(res2["validation_status"], "INVALID")
         self.assertTrue(any("drift" in e for e in res2["errors"]))
 
-    def test_sdlc_preset_fails_when_adversarial_or_ordinal_missing(self) -> None:
+    def test_sdlc_preset_needs_adversarial_cases_but_not_ordinal_scores(self) -> None:
         dataset = _make_dataset(100)
         for case in dataset["cases"]:
             case.pop("is_adversarial", None)
@@ -365,10 +365,59 @@ class TestCalibrateJudge(unittest.TestCase):
         res = calibrate_judge.calibrate(dataset, runs, gate_config=calibrate_judge.SDLC_V2_PRESET)
         self.assertEqual(res["certification_status"], "FAILED")
         self.assertTrue(any("adversarial" in f for f in res["gate_failures"]))
+        self.assertFalse(any("ordinal" in f for f in res["gate_failures"]))
+
+        dataset["cases"][0]["is_adversarial"] = True
+        dataset.pop("dataset_sha256")
+        dataset["dataset_sha256"] = common.digest(common.canonical_json(dataset))
+        runs["dataset_sha256"] = dataset["dataset_sha256"]
+        res = calibrate_judge.calibrate(dataset, runs, gate_config=calibrate_judge.SDLC_V2_PRESET)
+        self.assertEqual(res["certification_status"], "CERTIFIED", res)
+        res = calibrate_judge.calibrate(dataset, runs, gate_config={"min_ordinal_within_one": 0.85})
         self.assertTrue(any("ordinal" in f for f in res["gate_failures"]))
+
+    def test_no_accuracy_threshold_is_never_certified(self) -> None:
+        dataset = _make_dataset(100)
+        meta = {
+            "model_id": "judge-x",
+            "model_version": "v1",
+            "prompt_sha256": dataset["prompt_sha256"],
+            "rubric_sha256": dataset["rubric_sha256"],
+            "temperature": 0.0,
+        }
+        flip = {"PASS": "FAIL", "FAIL": "PASS"}
+        runs = {
+            "dataset_sha256": dataset["dataset_sha256"],
+            "records": [
+                {"item_id": c["item_id"], "predicted_label": flip[c["expected_label"]], "judge_metadata": meta}
+                for c in dataset["cases"]
+                if c["split"] == "test"
+            ],
+        }
+        for cfg in (None, {"min_test_samples": 10}, {"min_tpr": 0.0}):
+            res = calibrate_judge.calibrate(dataset, runs, gate_config=cfg)
+            self.assertEqual(res["certification_status"], "EXPLORATORY_ONLY", cfg)
+            self.assertTrue(any("no accuracy threshold" in r for r in res["insufficient_reasons"]))
+        res = calibrate_judge.calibrate(dataset, runs, gate_config={"min_verdict_agreement": 0.9})
+        self.assertEqual(res["certification_status"], "FAILED")
 
 
 class TestCompareRuns(unittest.TestCase):
+    def test_gate_config_fails_on_missing_evidence(self) -> None:
+        def rec(i: int, **extra: object) -> dict:
+            return {"item_id": f"i{i}", "passed": True, "category": "core", **extra}
+
+        gate = {"per_category": {"core": {"min_pass_rate": 0.9}}}
+        full = {"records": [rec(i) for i in range(20)]}
+        partial = {"records": [rec(i) for i in range(2)]}
+        missing = {"records": [rec(i, **({"status": "MISSING"} if i > 1 else {})) for i in range(20)]}
+        for base, cand in ((full, partial), (partial, full), (full, missing)):
+            res = compare_runs.compare(base, cand, iterations=50, gate_config=gate)
+            self.assertEqual(res["comparison_verdict"], "FAIL_GATE")
+            self.assertTrue(any("missing evidence" in f for f in res["gate_failures"]))
+        res = compare_runs.compare(full, full, iterations=50, gate_config=gate)
+        self.assertEqual(res["gate_failures"], [])
+
     def test_pass_at_k_and_pass_pow_k_and_zero_success_cost(self) -> None:
         self.assertEqual(compare_runs.pass_at_k(5, 4, 2), 1.0)
         self.assertEqual(compare_runs.pass_pow_k(5, 4, 2), 0.6)

@@ -30,6 +30,8 @@ Python 3.10 or newer and access to the chosen critic backend are required. If th
 8. Accept `PASS` only when `validation_status` is `VALID` and the local `decision` is `PASS`. `FAIL`, `INCONCLUSIVE`, `INVALID`, and `STALE` are not passes.
 9. If an authorized local change follows the evaluation, rerun deterministic checks, create a new packet, and request a new report. The old packet becomes stale when the target changes.
 
+If validation returns `INVALID`, send the validator errors back to the same critic once and ask for a corrected report. If the second report is also `INVALID`, record the evaluation as `INCOMPLETE`. Never edit the critic's judgments yourself.
+
 ## Commands
 
 ```sh
@@ -47,7 +49,7 @@ python scripts/validate_report.py \
 
 Add `--rubric /path/to/project-rubric.json` to both commands for a project rubric. Supported default types are `code`, `document`, `data`, `config`, and `other`. See [schemas/rubric.schema.json](schemas/rubric.schema.json), [schemas/report.schema.json](schemas/report.schema.json), and [schemas/report-v2.schema.json](schemas/report-v2.schema.json).
 
-For calibrated judge runs, use [PROMPT-v2.md](PROMPT-v2.md) (critique-before-verdict key order, pinned `judge_metadata`, optional `run_telemetry`) and pass `--report-schema v2` to `validate_report.py`. V1 remains the default and fails closed on unknown fields.
+For calibrated judge runs, use [PROMPT-v2.md](PROMPT-v2.md) (critique-before-verdict key order). The critic cannot observe its own model version, token counts, or the check results, so fill `judge_metadata` and the optional `run_telemetry` yourself from the actual run, and pass `--report-schema v2` to `validate_report.py`. V1 remains the default and fails closed on unknown fields.
 
 ## Offline Eval Harness & Lifecycle Protocol
 
@@ -58,14 +60,20 @@ Read [references/eval-lifecycle.md](references/eval-lifecycle.md) for cross-rubr
 python scripts/calibrate_judge.py \
   --dataset /path/to/golden-dataset.json \
   --runs /path/to/judge-runs.json \
-  --positive-class FAIL
+  --positive-class FAIL \
+  --preset sdlc-v2 \
+  --strict-certify
 
-# Compare candidate vs baseline runs (pass@k, pass^k, swap-order pairwise, bootstrap CI, McNemar, cost/latency)
+# Compare candidate vs baseline runs with 3 trials per item (pass@k, pass^k, swap-order pairwise, bootstrap CI, McNemar, cost/latency)
 python scripts/compare_runs.py \
   --baseline /path/to/baseline-runs.json \
   --candidate /path/to/candidate-runs.json \
+  --k 3 \
+  --pairwise /path/to/pairwise-runs.json \
   --seed 42
 ```
+
+Without `--preset` or a `--gate-config` that sets `min_tpr` and `max_fpr` (or `min_verdict_agreement`), calibration returns `EXPLORATORY_ONLY`, never `CERTIFIED`. The `sdlc-v2` preset also needs at least one adversarial case in the test split.
 
 Use `--collected-at 2026-01-01T00:00:00Z` to reproduce a packet byte for byte from unchanged inputs. The default time is the current UTC time.
 

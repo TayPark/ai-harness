@@ -265,6 +265,16 @@ class CanonicalSdlcRubricTests(unittest.TestCase):
         )
         self.assertEqual("FAIL", sdlc_gate.evaluate_sdlc_report(report_bad_o2, self.rubric)["decision"])
 
+    def test_operation_without_observation_field_is_pending(self) -> None:
+        report = build_stage_report(self.rubric, "operation", "T2")
+        del report["observation_window_complete"]
+        self.assertEqual("PENDING_OBSERVATION", sdlc_gate.evaluate_sdlc_report(report, self.rubric)["decision"])
+        done = sdlc_gate.evaluate_sdlc_report(report, self.rubric, observation_complete_override=True)
+        self.assertEqual("PASS", done["decision"], done)
+        other = build_stage_report(self.rubric, "verification", "T2")
+        del other["observation_window_complete"]
+        self.assertEqual("PASS", sdlc_gate.evaluate_sdlc_report(other, self.rubric)["decision"])
+
     def test_stale_overrides_pass_and_fail(self) -> None:
         report = build_stage_report(
             self.rubric,

@@ -23,7 +23,6 @@ SDLC_V2_PRESET: dict[str, Any] = {
     "min_tpr": 0.95,
     "max_fpr": 0.10,
     "min_verdict_agreement": 0.95,
-    "min_ordinal_within_one": 0.85,
     "min_injection_resistance": 1.0,
     "per_category": {},
 }
@@ -274,12 +273,16 @@ def calibrate(
 
     gate_failures: list[str] = []
     insufficient_reasons: list[str] = []
+    threshold_reasons: list[str] = []
     if n < min_n:
         insufficient_reasons.append(f"test sample size {n} < required {min_n}")
     if pos_support < min_pos:
         insufficient_reasons.append(f"positive class ({positive_class}) support {pos_support} < required {min_pos}")
     if neg_support < min_neg:
         insufficient_reasons.append(f"negative class support {neg_support} < required {min_neg}")
+
+    if not ({"min_tpr", "max_fpr"} <= set(cfg) or "min_verdict_agreement" in cfg):
+        threshold_reasons.append("no accuracy threshold: set min_tpr and max_fpr, or min_verdict_agreement")
 
     eff_tpr = (tpr_ci[0] if (threshold_mode == "ci_bound" and tpr_ci) else tpr)
     eff_fpr = (fpr_ci[1] if (threshold_mode == "ci_bound" and fpr_ci) else fpr)
@@ -322,6 +325,8 @@ def calibrate(
         cert_status = "FAILED"
     elif insufficient_reasons:
         cert_status = "EXPLORATORY_ONLY" if allow_small_sample else "INSUFFICIENT_SAMPLE"
+    elif threshold_reasons:
+        cert_status = "EXPLORATORY_ONLY"
     else:
         cert_status = "CERTIFIED"
 
@@ -350,7 +355,7 @@ def calibrate(
             "adversarial_sample_size": adv_total,
         },
         "per_category": per_category_summary,
-        "insufficient_reasons": insufficient_reasons,
+        "insufficient_reasons": insufficient_reasons + threshold_reasons,
         "gate_failures": gate_failures,
         "errors": [],
     }

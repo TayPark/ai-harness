@@ -371,6 +371,17 @@ def compare(
 
     gate_failures: list[str] = []
     if gate_config:
+        unevaluated = [
+            i for i in matched_ids
+            if any(all(r.get("status") == "MISSING" for r in side[i]) for side in (base_by_item, cand_by_item))
+        ]
+        for label, ids in (
+            ("baseline item(s) absent from candidate", unmatched_base),
+            ("candidate item(s) absent from baseline", unmatched_cand),
+            ("matched item(s) with only MISSING trials", unevaluated),
+        ):
+            if ids:
+                gate_failures.append(f"missing evidence: {len(ids)} {label}")
         for cat, rules in gate_config.get("per_category", {}).items():
             st = per_category.get(cat)
             if st is None:

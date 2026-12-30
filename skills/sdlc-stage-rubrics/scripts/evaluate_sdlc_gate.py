@@ -372,7 +372,7 @@ def evaluate_sdlc_report(
     obs_complete = (
         observation_complete_override
         if observation_complete_override is not None
-        else report.get("observation_window_complete", True)
+        else report.get("observation_window_complete", stage != "operation")
     )
     if not isinstance(obs_complete, bool):
         errors.append("observation_window_complete must be a boolean")
@@ -621,10 +621,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--risk-tier", choices=["T1", "T2", "T3"], help="Risk tier (required if absent from report JSON).")
     parser.add_argument("--now", help="Timezone-aware ISO-8601 time for exception expiry checks (default: current UTC time).")
     parser.add_argument("--stale", action="store_true", help="Mark subject/evidence as invalidated (STALE).")
-    parser.add_argument(
+    observation = parser.add_mutually_exclusive_group()
+    observation.add_argument(
         "--observation-incomplete",
         action="store_true",
-        help="Mark Operation observation window as unelapsed (enables PENDING_OBSERVATION check).",
+        help="Mark Operation observation window as unelapsed (the default when the report does not say).",
+    )
+    observation.add_argument(
+        "--observation-complete",
+        action="store_true",
+        help="Confirm that the Operation observation window elapsed, for reports without observation_window_complete.",
     )
     parser.add_argument(
         "--human-signoff",
@@ -656,7 +662,9 @@ def main(argv: list[str] | None = None) -> int:
         stage_override=args.stage,
         risk_tier_override=args.risk_tier,
         stale_override=True if args.stale else None,
-        observation_complete_override=False if args.observation_incomplete else None,
+        observation_complete_override=(
+            False if args.observation_incomplete else True if args.observation_complete else None
+        ),
         human_signoff_override=True if args.human_signoff else None,
         stateless_exemption_override=args.stateless_exemption,
         now=args.now,

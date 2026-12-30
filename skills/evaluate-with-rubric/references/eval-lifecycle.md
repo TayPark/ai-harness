@@ -22,7 +22,7 @@ Shared evaluation methodology for all rubric families; domain scales, hard-fail 
 
 ## 4. Classifier-Aligned LLM Judge Calibration (`scripts/calibrate_judge.py`)
 
-1. Hand-label at least 100 stratified cases as binary `PASS`/`FAIL` across `train`, `dev`, and held-out `test`; tune the prompt on `dev` only.
+1. Hand-label stratified cases as binary `PASS`/`FAIL` across `train`, `dev`, and held-out `test`, with at least 100 cases in `test`; tune the prompt on `dev` only.
 2. Require critique-before-verdict order (`evidence_refs` and `rationale` before `status` in [PROMPT-v2.md](../PROMPT-v2.md)); the validator does not check it.
 3. Invalidate calibration whenever the judge, prompt, rubric, dataset, or decision policy changes.
 4. Pass `--positive-class` explicitly (`FAIL` for defect sensitivity, or `PASS` for acceptance recall).
@@ -36,7 +36,7 @@ Shared evaluation methodology for all rubric families; domain scales, hard-fail 
 ## 6. Non-Compensatory CI Gates & Closed-Loop Maintenance
 
 1. Separate three CI tiers: Fast PR checks (deterministic package, schema, slop, and unit tests), Targeted PR evals (impacted golden categories), and Full release/model-switch evals (full golden suite, judge calibration, regression, and efficiency).
-2. Enforce per-category floors and regression tolerances via `--gate-config` so an aggregate gain cannot mask a critical-category regression. Missing or stale required evidence returns blocking `INCONCLUSIVE`, never `PASS`.
+2. Enforce per-category floors and regression tolerances via `--gate-config` so an aggregate gain cannot mask a critical-category regression. With a gate config, items missing from either side or left with only `MISSING` trials return `FAIL_GATE`. The default analysis mode exits 0 on `STATISTICAL_REGRESSION`, so use gate mode for release decisions.
    `compare_runs.py --mode gate` exits 1 on `STATISTICAL_REGRESSION`, `DESCRIPTIVE_ONLY`, `FAIL_GATE`, `INVALID`, or baseline items without a valid candidate result. Pair it with a `--gate-config` that sets `max_regression`: with fewer than six clusters the statistical test cannot detect even a total collapse.
 3. Anchor baselines, gate configs, golden labels, and verifier scripts so an evaluated PR cannot silently weaken its own thresholds.
 4. Close the feedback loop: every production failure or judge misjudgment must be human-adjudicated and sanitized before entering a versioned golden dataset (`source: "prod_failure"`, `incident_id`). Run the full suite before switching models.
