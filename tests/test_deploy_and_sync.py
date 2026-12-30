@@ -101,18 +101,24 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch, changed: s
         assert deploy_mod._check_verdict(work, "main", "T3", path) == (signoff is True)
 
 
-def test_rejects_main_branch(tmp_path: Path) -> None:
+def test_rejects_main_branch(tmp_path: Path, capsys) -> None:
     work, _ = _init_repo_with_remote(tmp_path)
+    # Stay ahead of origin so the "0 commits ahead" check cannot mask a missing branch check.
+    _git(work, "commit", "--allow-empty", "-m", "ahead")
     rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
     assert rc == 1
+    assert "from a feature branch, not 'main'" in capsys.readouterr().err
 
 
-def test_rejects_dirty_worktree(tmp_path: Path) -> None:
+def test_rejects_dirty_worktree(tmp_path: Path, capsys) -> None:
     work, _ = _init_repo_with_remote(tmp_path)
     _git(work, "checkout", "-b", "feat/demo")
+    # Stay ahead of origin so the "0 commits ahead" check cannot mask a missing dirty check.
+    _git(work, "commit", "--allow-empty", "-m", "ahead")
     (work / "dirty.txt").write_text("uncommitted\n", encoding="utf-8")
     rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
     assert rc == 1
+    assert "working tree is not clean" in capsys.readouterr().err
 
 
 def test_dry_run_leaves_remote_unchanged(tmp_path: Path) -> None:
