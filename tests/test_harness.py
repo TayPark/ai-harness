@@ -36,6 +36,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         )
         (self.home / ".gemini" / "AGENTS.md").write_text("## 응답 지침\n@[RESPONSE.md](config/RESPONSE.md)\n", encoding="utf-8")
         (self.home / ".gemini" / "config" / "AGENTS.md").write_text("old gemini agents\n", encoding="utf-8")
+        (self.home / ".gemini" / "config" / "RESPONSE.md").write_text("old gemini response\n", encoding="utf-8")
         (self.home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers":{"aside":{"command":"aside"}}}\n', encoding="utf-8")
         (self.home / ".gemini" / "config" / "hooks.json").write_text(
             json.dumps({"moshi-hook": {"enabled": True, "Stop": []}, "orca-status": {"PreInvocation": []}}, indent=2) + "\n",
@@ -45,6 +46,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         (self.home / ".claude" / "skills").mkdir(parents=True)
         (self.home / ".claude" / "CLAUDE.md").write_text("@AGENTS.md\nold claude\n", encoding="utf-8")
         (self.home / ".claude" / "AGENTS.md").write_text("old claude agents\n", encoding="utf-8")
+        (self.home / ".claude" / "RESPONSE.md").write_text("old claude response\n", encoding="utf-8")
         (self.home / ".claude" / "settings.json").write_text(
             json.dumps(
                 {
@@ -63,6 +65,9 @@ class HarnessLifecycleTests(unittest.TestCase):
         )
 
         (self.home / ".codex" / "skills").mkdir(parents=True)
+        (self.home / ".codex" / "AGENTS.md").write_text("old codex agents\n", encoding="utf-8")
+        (self.home / ".codex" / "RESPONSE.md").write_text("old codex response\n", encoding="utf-8")
+        (self.home / ".codex" / "config.toml").write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")
         (self.home / ".codex" / "hooks.json").write_text(
             json.dumps(
                 {
@@ -121,6 +126,7 @@ class HarnessLifecycleTests(unittest.TestCase):
             stat.S_IMODE((bdir / "files" / ".gemini" / "config" / "mcp_config.json").stat().st_mode),
             0o600,
         )
+        self.assertTrue((bdir / "files" / ".codex" / "config.toml").is_file())
 
         # 2. Sync -> verify compiled instructions, retired duplicates, roles copies, preserved hooks, real dir untouched
         harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
@@ -154,6 +160,8 @@ class HarnessLifecycleTests(unittest.TestCase):
         self.assertEqual((self.home / ".claude" / "AGENTS.md").read_text(encoding="utf-8"), orig_claude_agents)
         self.assertEqual((self.home / ".claude" / "settings.json").read_text(encoding="utf-8"), orig_claude_settings)
         self.assertEqual((self.home / ".codex" / "hooks.json").read_text(encoding="utf-8"), orig_codex_hooks)
+        self.assertEqual((self.home / ".codex" / "AGENTS.md").read_text(encoding="utf-8"), "old codex agents\n")
+        self.assertEqual((self.home / ".codex" / "RESPONSE.md").read_text(encoding="utf-8"), "old codex response\n")
         self.assertFalse((self.home / ".codex" / "roles" / "reviewer.md").exists())
         self.assertFalse((self.home / ".codex" / "skills" / "anti-slop").exists())
         self.assertTrue((self.home / ".gemini" / "config" / "skills" / "local-only-skill" / "SKILL.md").is_file())
