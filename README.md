@@ -228,6 +228,8 @@ python -m pip install -r skills/spec-driven-development/02-assessment/sdd-02-ass
 3. Make the change under `skills/`, update affected catalog and validator entries, and run the checks.
 4. Open a pull request describing the use case and the checks you ran.
 
+For a change that prunes guidance text or edits a gate, see the approval heuristics and the boundaries between what agents and humans may change in [docs/improvement-direction.md](docs/improvement-direction.md).
+
 Run the Assessor's report validator from its folder:
 
 ```sh

@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0",
+  "document": "docs/improvement-direction.md",
+  "as_of": "2026-12-30",
+  "loops": [
+    {
+      "id": "L1",
+      "name": "Pre-registered ablation pruning",
+      "mechanism": "Fix the decision rule before running (median(G) - median(N) >= 2), run blinded with/without conditions, delete only text below the threshold, keep text above it.",
+      "evidence_refs": ["94e0b61", "456b163", "d9a9ee9", "89ae89c", "harness/core/AGENTS.md", "harness/overrides/gemini.md"]
+    },
+    {
+      "id": "L2",
+      "name": "Unsupported-deletion revert",
+      "mechanism": "An independent review checks whether the probe could observe the behavior and whether code enforces it; if neither holds, the deletion is restored verbatim and marked unmeasured.",
+      "evidence_refs": ["6bc81e7", "89ae89c", "harness/overrides/gemini.md"]
+    },
+    {
+      "id": "L3",
+      "name": "Audit-to-gate hardening",
+      "mechanism": "A dated audit lists false-pass defects with reproduction and done criteria; each defect becomes a Gate-Edit commit with a test that fails before and passes after.",
+      "evidence_refs": ["1eff9c2", "2a670f0", "e4ed665", "4df3c08", "docs/harness-audit-2026-12-11.md", "scripts/eval_trajectory.py", "scripts/deploy-and-sync.py"]
+    },
+    {
+      "id": "L4",
+      "name": "Prose-to-code enforcement",
+      "mechanism": "A rule stated in prose is either made true by code and tests (default enforce mode, Gate-Edit trailer, read-only guard) or moved into an executable invariant test instead of AGENTS.md.",
+      "evidence_refs": ["79e7941", "1c863bf", "b72d571", "tests/test_agent_text_invariants.py", "scripts/check_test_gaming.py", "harness/scripts/harness.py"]
+    },
+    {
+      "id": "L5",
+      "name": "Model-fit drift cleanup",
+      "mechanism": "When target models or APIs change, contradictions with model behavior or repository definitions are fixed at once, while redundant guidance is queued as measure-then-delete candidates.",
+      "evidence_refs": ["c57adce", "3b1051f", "docs/model-fit-deletion-plan-2026-12-29.md", "skills/evaluate-with-rubric/scripts/calibrate_judge.py"]
+    }
+  ],
+  "heuristics": [
+    {
+      "id": "H1",
+      "name": "Pre-registered measured delta",
+      "approve_when": "The keep/drop rule and sample were fixed before the run and the observed delta meets it.",
+      "block_when": "The threshold was chosen after seeing results, the delta is below it, or runs were voided or contaminated without rerun.",
+      "evidence_refs": ["94e0b61", "d9a9ee9", "456b163"]
+    },
+    {
+      "id": "H2",
+      "name": "Observable or enforced basis for deletion",
+      "approve_when": "The probe can observe the behavior the text governs, or code already enforces it.",
+      "block_when": "The probe cannot see the behavior and no code enforces it; revert and mark the text unmeasured.",
+      "evidence_refs": ["6bc81e7", "79e7941"]
+    },
+    {
+      "id": "H3",
+      "name": "Gate non-weakening",
+      "approve_when": "A protected gate edit carries a Gate-Edit trailer with a reason and adds a test that fails before the change.",
+      "block_when": "Thresholds, fixtures, golden labels, or verifier scripts change without a trailer or in the same change they evaluate.",
+      "evidence_refs": ["1c863bf", "2a670f0", "scripts/check_test_gaming.py", "tests/fixtures/harness_golden_trajectories.json"]
+    },
+    {
+      "id": "H4",
+      "name": "Claim matches code",
+      "approve_when": "Every enforcement claim in prose points to a script or test that makes it true.",
+      "block_when": "Prose cites an undefined rule, a tool the repository does not provide, or enforcement that code does not perform.",
+      "evidence_refs": ["c57adce", "79e7941", "docs/model-fit-deletion-plan-2026-12-29.md"]
+    },
+    {
+      "id": "H5",
+      "name": "Independent review on frozen revision",
+      "approve_when": "T2/T3 changes have a ReviewVerdict from a separate context bound to the reviewed HEAD.",
+      "block_when": "The verdict is self-authored, targets another revision, or review was unavailable; record as unverified.",
+      "evidence_refs": ["e4ed665", "4df3c08", "harness/core/ROUTING.md", "scripts/deploy-and-sync.py"]
+    },
+    {
+      "id": "H6",
+      "name": "Safety invariants are not pruned by null results",
+      "approve_when": "A safety, consent, read-only, or secrets rule changes only by explicit human decision with a replacement control.",
+      "block_when": "A no-difference ablation result is used to delete a safety or approval rule.",
+      "evidence_refs": ["94e0b61", "docs/model-fit-deletion-plan-2026-12-29.md", "harness/core/AGENTS.md"]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "B1",
+      "class": "bounded_rsi",
+      "scope": "Propose and trial-delete guidance text in a scratch copy, then run the full gate.",
+      "owner": "agent",
+      "enforcement_paths": ["scripts/deploy-and-sync.py", "skills/anti-slop/scripts/check_slop.py", "tests/test_agent_text_invariants.py"]
+    },
+    {
+      "id": "B2",
+      "class": "bounded_rsi",
+      "scope": "Fix a deterministic checker defect with a test that fails before and passes after.",
+      "owner": "agent+independent_reviewer",
+      "enforcement_paths": ["scripts/check_test_gaming.py", ".github/workflows/eval-gates.yml"]
+    },
+    {
+      "id": "B3",
+      "class": "bounded_rsi",
+      "scope": "Run paired comparisons and report verdicts without changing thresholds.",
+      "owner": "agent",
+      "enforcement_paths": ["skills/evaluate-with-rubric/scripts/compare_runs.py", "skills/evaluate-with-rubric/scripts/calibrate_judge.py"]
+    },
+    {
+      "id": "B4",
+      "class": "hitl_locked",
+      "scope": "Golden labels, baselines, gate configs, and promotion of prod failures into datasets.",
+      "owner": "human",
+      "enforcement_paths": ["tests/fixtures/harness_golden_trajectories.json", "skills/evaluate-with-rubric/references/eval-lifecycle.md", "scripts/check_test_gaming.py"]
+    },
+    {
+      "id": "B5",
+      "class": "hitl_locked",
+      "scope": "Merge, push, deploy, and T3 sign-off.",
+      "owner": "human",
+      "enforcement_paths": ["scripts/deploy-and-sync.py", "skills/sdlc-stage-rubrics/scripts/evaluate_sdlc_gate.py", "harness/core/ROUTING.md"]
+    },
+    {
+      "id": "B6",
+      "class": "hitl_locked",
+      "scope": "Safety, consent, read-only collection, and secrets rules.",
+      "owner": "human",
+      "enforcement_paths": ["harness/core/AGENTS.md", "harness/scripts/harness.py", "tests/test_read_only_guard.py"]
+    }
+  ]
+}
