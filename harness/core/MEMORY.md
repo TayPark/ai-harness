@@ -8,4 +8,10 @@
 | Tier 4 (Raw Artifacts) | `.work/handoffs/<run_id>/artifacts/` | Pointer + `sha256` lookup | Offload payloads `>2 KB`; excerpt `<=10 lines`; verify `sha256` before reuse |
 
 - Never use vector similarity or fuzzy recall for file paths, symbols, commit SHAs, config keys, schema versions, or numeric metrics.
-- Extract and consolidate Tier 3 memories asynchronously at session end or handoff, never inside active tool loops. Never persist secrets or raw personal data.
+- Extract and consolidate Tier 3 memories asynchronously at session end or handoff, never inside active tool loops. Never persist secrets, raw personal data, or personal absolute paths.
+
+## Cross-Session Handoff
+
+- To continue work in another local or cloud session, commit `.ai-harness/handoffs/<slug>.md` on the working branch with the goal, decisions, verified vs `UNVERIFIED` items, and next step.
+- Open handoffs by exact path or with `rg --hidden`; plain `rg` skips `.ai-harness/`.
+- Delete the handoff before merging to `main`. Without a squash merge it stays in git history.
