@@ -91,6 +91,12 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch, changed: s
                    {"critical_findings": ["bug"]}, {"schema_version": "2.0"}):
         path.write_text(json.dumps({**verdict, **fields}))
         assert deploy_mod.main(args) == 1
+    path.write_text(json.dumps({**verdict, "independent_verifier": False}))
+    assert deploy_mod.main(args) == 1
+    path.write_text(json.dumps({**verdict, "risk_tier": "T3"}))
+    assert deploy_mod.main(args) == 1
+    path.write_text(json.dumps({**verdict, "risk_tier": "high"}))
+    assert deploy_mod.main(args) == 1
     path.write_text(json.dumps(verdict))
     assert deploy_mod._check_verdict(work, "main", "T1", path) is True
     assert deploy_mod.main(args) == 0
@@ -264,3 +270,63 @@ def test_unprotected_path_stays_t1(tmp_path: Path) -> None:
     _git(work, "add", "docs.md")
     _git(work, "commit", "-m", "docs")
     assert deploy_mod._check_verdict(work, "main", "T1", None) is True
+
+
+def test_release_requires_explicit_risk_tier(tmp_path: Path, capsys, monkeypatch) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/docs")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "docs")
+    monkeypatch.setattr(deploy_mod, "run_verification_gates", lambda *args, **kwargs: None)
+    assert deploy_mod.main(["--repo", str(work)]) == 1
+    assert "--risk-tier is required" in capsys.readouterr().err
+    assert deploy_mod.main(["--repo", str(work), "--risk-tier", "T1"]) == 0
+
+
+@pytest.mark.parametrize("strategy", ["rebase", "squash"])
+def test_rejects_branch_behind_target(tmp_path: Path, capsys, strategy: str) -> None:
+    work, bare = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/behind")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "feat")
+    _git(work, "checkout", "main")
+    (work / "b.txt").write_text("b\n", encoding="utf-8")
+    _git(work, "add", "b.txt")
+    _git(work, "commit", "-m", "main moves")
+    _git(work, "push", "origin", "main")
+    _git(work, "checkout", "feat/behind")
+    before = _git(bare, "rev-parse", "main")
+    assert deploy_mod.deploy_and_sync(work, strategy=strategy, execute=True, skip_gates=True, skip_sync=True) == 1
+    assert "does not contain origin/main" in capsys.readouterr().err
+    assert _git(bare, "rev-parse", "main") == before
+
+
+def test_rebase_strategy_rejects_merge_commits(tmp_path: Path, capsys) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "side")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "side")
+    _git(work, "checkout", "-b", "feat/merge", "main")
+    _git(work, "merge", "--no-ff", "-m", "merge side", "side")
+    assert deploy_mod.deploy_and_sync(work, skip_gates=True, skip_sync=True) == 1
+    assert "merge commits" in capsys.readouterr().err
+    assert deploy_mod.deploy_and_sync(work, strategy="squash", skip_gates=True, skip_sync=True) == 0
+
+
+def test_squash_does_not_push_unreviewed_local_main_commits(tmp_path: Path) -> None:
+    work, bare = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/squash")
+    (work / "a.txt").write_text("a\n", encoding="utf-8")
+    _git(work, "add", "a.txt")
+    _git(work, "commit", "-m", "feat")
+    _git(work, "checkout", "main")
+    (work / "local.txt").write_text("unreviewed\n", encoding="utf-8")
+    _git(work, "add", "local.txt")
+    _git(work, "commit", "-m", "local only")
+    _git(work, "checkout", "feat/squash")
+    before = _git(bare, "rev-parse", "main")
+    assert deploy_mod.deploy_and_sync(work, strategy="squash", execute=True, skip_gates=True, skip_sync=True) != 0
+    assert _git(bare, "rev-parse", "main") == before

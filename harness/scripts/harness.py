@@ -1066,7 +1066,7 @@ SQL_WRITE_RE = re.compile(
     r"ALTER\s+TABLE|TRUNCATE\s+TABLE|MERGE\s+INTO|GRANT\s+|REVOKE\s+)\b",
     re.I,
 )
-HTTP_WRITE_RE = re.compile(r"(?:-X|--request)\s*['\"]?(?:POST|PUT|PATCH|DELETE)\b", re.I)
+HTTP_WRITE_RE = re.compile(r"(?:-X|--request)[\s=]*['\"]?(POST|PUT|PATCH|DELETE)\b", re.I)
 URL_HOST_RE = re.compile(r"https?://([A-Za-z0-9.-]+)")
 
 
@@ -1363,10 +1363,11 @@ def evaluate_pre_tool_use(event: dict[str, Any], cwd: Path | None = None) -> dic
             if ro_policy["enabled"]:
                 if SQL_WRITE_RE.search(val) or has_shell_mutation:
                     return {"decision": "deny", "reason": "read-only mode: mutating command blocked"}
-                if HTTP_WRITE_RE.search(val):
+                http_methods = {m.upper() for m in HTTP_WRITE_RE.findall(val)}
+                if http_methods:
                     hosts = {h.lower() for h in URL_HOST_RE.findall(val)}
                     allowed_hosts = set(ro_policy["allow_http_post_hosts"])
-                    if "http_post_read" in ro_policy["scopes"] and (not allowed_hosts or hosts.issubset(allowed_hosts) and bool(hosts)):
+                    if http_methods == {"POST"} and "http_post_read" in ro_policy["scopes"] and (not allowed_hosts or hosts.issubset(allowed_hosts) and bool(hosts)):
                         override_applied = f"http_post_read ({ro_policy['reason'] or 'override'})"
                         if force_ask_reason is None:
                             force_ask_reason = "read-only override requires confirmation for HTTP write method"

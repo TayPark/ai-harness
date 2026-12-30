@@ -131,3 +131,17 @@ def test_env_override_works(tmp_path: Path, monkeypatch) -> None:
     )
     assert res["decision"] == "force_ask"
     assert "temp graphql read" in res.get("override_applied", "")
+
+
+def test_http_post_override_never_covers_other_write_methods(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AI_HARNESS_READ_ONLY", "1")
+    monkeypatch.setenv("AI_HARNESS_RO_OVERRIDE", "http_post_read:temp graphql read")
+    url = "https://api.example.com/v1/items"
+    for cmd in (
+        f"curl -X DELETE {url}",
+        f"curl --request=PUT {url}",
+        f"curl -XPATCH {url}",
+        f"curl -X POST {url} && curl -X DELETE {url}",
+    ):
+        res = harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}}, cwd=tmp_path)
+        assert res["decision"] == "deny", cmd

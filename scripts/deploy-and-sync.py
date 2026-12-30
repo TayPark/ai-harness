@@ -15,6 +15,7 @@ HARNESS = runpy.run_path(str(REPO_ROOT / "harness/scripts/harness.py"))
 GAMING = runpy.run_path(str(REPO_ROOT / "scripts/check_test_gaming.py"))
 # Pathspecs, not string checks on output: git quotes tabs, quotes, and non-ASCII in printed paths.
 T2_PATHSPECS = ("harness/", *GAMING["PROTECTED_GATE_PREFIXES"], *sorted(GAMING["PROTECTED_GATE_FILES"]))
+RISK_TIERS = ("T1", "T2", "T3")
 
 
 def _python_exe(repo: Path) -> str:
@@ -43,7 +44,9 @@ def _python_exe(repo: Path) -> str:
     return fallback or sys.executable
 
 
-def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
+def _check_verdict(
+    repo: Path, base: str, tier: str, path: Path | None, implementer_packet: Path | None = None,
+) -> bool:
     if tier == "T1" and _git_out(repo, ["diff", "--name-only", "--no-renames", f"{base}...HEAD", "--", *T2_PATHSPECS]):
         tier = "T2"
         print("Effective risk tier raised to T2 for harness, gate, or release changes")
@@ -53,18 +56,29 @@ def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
         print(f"FAIL: {tier} requires --verdict-file", file=sys.stderr)
         return False
     try:
-        valid, errors, verdict = HARNESS["validate_packet"](path, packet_type="ReviewVerdict", base_dir=repo)
+        valid, errors, verdict = HARNESS["validate_packet"](
+            path, packet_type="ReviewVerdict", base_dir=repo, implementer_packet=implementer_packet,
+        )
     except (OSError, ValueError, TypeError) as exc:
         print(f"FAIL: cannot validate ReviewVerdict: {exc}", file=sys.stderr)
         return False
     if not valid:
         print("FAIL: invalid ReviewVerdict: " + "; ".join(errors), file=sys.stderr)
         return False
+    declared = verdict.get("risk_tier")
+    if declared is not None and declared not in RISK_TIERS:
+        print(f"FAIL: invalid risk_tier in ReviewVerdict: {declared!r}", file=sys.stderr)
+        return False
+    if declared is not None and declared > tier:
+        tier = declared
+        print(f"Effective risk tier raised to {tier} by the ReviewVerdict")
     revision = verdict["target_revision"].lower()
     if verdict["verdict"] != "PASS":
         print("FAIL: release requires a PASS verdict", file=sys.stderr)
     elif len(revision) < 7 or not _git_out(repo, ["rev-parse", "HEAD"]).startswith(revision):
         print("FAIL: target_revision must match HEAD (at least 7 characters)", file=sys.stderr)
+    elif tier != "T1" and verdict.get("independent_verifier") is not True:
+        print(f"FAIL: {tier} requires independent_verifier=true", file=sys.stderr)
     elif tier == "T3" and verdict.get("human_signoff") is not True:
         print("FAIL: T3 requires human_signoff=true", file=sys.stderr)
     else:
@@ -91,6 +105,15 @@ def _git_out(repo: Path, args: list[str]) -> str:
         capture_output=True,
     )
     return res.stdout.strip()
+
+
+def _is_ancestor(repo: Path, ancestor: str, revision: str) -> bool:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "merge-base", "--is-ancestor", ancestor, revision],
+        check=False,
+        capture_output=True,
+    )
+    return res.returncode == 0
 
 
 def _changed_markdown_files(repo: Path, base: str) -> list[str]:
@@ -163,7 +186,6 @@ def build_execution_plan(
     if strategy == "rebase":
         plan.extend(
             [
-                ["git", "rebase", base],
                 ["git", "checkout", target_branch],
                 ["git", "merge", "--ff-only", base],
                 ["git", "merge", "--ff-only", feature_branch],
@@ -179,6 +201,8 @@ def build_execution_plan(
                 ["git", "commit", "-m", msg],
             ]
         )
+    # Push only the tree that passed the gates and the review.
+    plan.append(["git", "diff", "--quiet", feature_branch, "HEAD"])
     plan.append(["git", "push", remote, target_branch])
     if delete_branch:
         flag = "-d" if strategy == "rebase" else "-D"
@@ -209,6 +233,7 @@ def deploy_and_sync(
     verify_only: bool = False,
     verdict_file: Path | None = None,
     risk_tier: str = "T1",
+    implementer_packet: Path | None = None,
     home: Path | None = None,
 ) -> int:
     repo = repo.resolve()
@@ -240,7 +265,18 @@ def deploy_and_sync(
         print(f"FAIL: branch {current_branch!r} has 0 commits ahead of {resolved_base}", file=sys.stderr)
         return 1
 
-    if not _check_verdict(repo, resolved_base, risk_tier, verdict_file):
+    if not _is_ancestor(repo, resolved_base, "HEAD"):
+        print(
+            f"FAIL: {current_branch!r} does not contain {resolved_base}; rebase it, then rerun the gates and "
+            "the review so that the verified commit is the one released",
+            file=sys.stderr,
+        )
+        return 1
+    if strategy == "rebase" and _git_out(repo, ["rev-list", "--merges", f"{resolved_base}..HEAD"]):
+        print("FAIL: branch has merge commits; linearize it and review again, or use --strategy squash", file=sys.stderr)
+        return 1
+
+    if not _check_verdict(repo, resolved_base, risk_tier, verdict_file, implementer_packet):
         return 1
     if not skip_gates:
         run_verification_gates(repo, resolved_base, allow_gate_edit=allow_gate_edit)
@@ -266,11 +302,9 @@ def deploy_and_sync(
             print(f"  {' '.join(step)}")
         return 0
 
-    for idx, step in enumerate(plan):
+    for step in plan:
         res = _run(step, cwd=repo, check=False)
         if res.returncode != 0:
-            if idx == 0 and strategy == "rebase" and step[:2] == ["git", "rebase"]:
-                _run(["git", "rebase", "--abort"], cwd=repo, check=False)
             print(f"FAIL: command exited with {res.returncode}: {' '.join(step)}", file=sys.stderr)
             return res.returncode
 
@@ -281,7 +315,15 @@ def deploy_and_sync(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verdict-file", type=Path, help="ReviewVerdict JSON for the current HEAD")
-    parser.add_argument("--risk-tier", choices=("T1", "T2", "T3"), default="T1")
+    parser.add_argument(
+        "--implementer-packet", type=Path, help="Optional ReturnPacket JSON to cross-check reviewer independence.",
+    )
+    parser.add_argument(
+        "--risk-tier",
+        choices=RISK_TIERS,
+        default=None,
+        help="Risk tier of the change; required unless --verify-only. T2 and T3 need --verdict-file.",
+    )
     parser.add_argument(
         "--strategy",
         choices=("rebase", "squash"),
@@ -296,7 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Actually run git rebase/squash, push, and host sync (default: dry-run after gates).",
+        help="Actually merge, push, and sync hosts (default: dry-run after gates; a dry run still fetches the base).",
     )
     parser.add_argument("--remote", default="origin", help="Git remote name (default: origin).")
     parser.add_argument("--target-branch", default="main", help="Target release branch (default: main).")
@@ -320,6 +362,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.risk_tier is None and not args.verify_only:
+        print("FAIL: --risk-tier is required for a release (T1, T2, or T3)", file=sys.stderr)
+        return 1
     try:
         return deploy_and_sync(
             Path(args.repo),
@@ -334,7 +379,8 @@ def main(argv: list[str] | None = None) -> int:
             skip_sync=args.skip_sync,
             verify_only=args.verify_only,
             verdict_file=args.verdict_file,
-            risk_tier=args.risk_tier,
+            risk_tier=args.risk_tier or "T1",
+            implementer_packet=args.implementer_packet,
             home=Path(args.home),
         )
     except subprocess.CalledProcessError as exc:
