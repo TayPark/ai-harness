@@ -2,7 +2,11 @@
 
 ## Existing report
 
-Given `verification-report.md` already exists, do not overwrite it. Return a path conflict and report inline.
+Given `verification-report-1.md` already exists from a failed verification, write the next result to `verification-report-2.md` and leave the first report unchanged.
+
+## Report path conflict
+
+Given the chosen report path appears between the check and the write, do not overwrite it. Return a path conflict and report inline.
 
 ## Unsafe report path
 

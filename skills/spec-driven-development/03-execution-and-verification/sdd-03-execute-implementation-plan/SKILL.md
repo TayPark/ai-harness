@@ -93,6 +93,15 @@ On resume, reconfirm prior claims from the current branch, `HEAD`, diff, files, 
 
 Preserve incomplete work. Do not erase unverified files or mark them complete. If ownership of a file or process is unclear, do not start a conflicting write; establish its current state first.
 
-## 5. Hand off accurately
+## 5. Freeze the candidate and hand off accurately
+
+In the gated SDD workflow, freeze the candidate after the last phase passes:
+
+1. Commit the candidate locally if the approved scope allows commits; otherwise leave the files unchanged from here on.
+2. Write `.sdd-local/runs/<workflow_id>/candidate-manifest-<attempt>.json` with `repo_commit` and a `files` list of every changed or added file (`relative_path`, `sha256`, sorted by path), plus deleted paths under `deleted`.
+3. Take the SHA-256 of the manifest file. This is the candidate digest that later gates use as `input_hash`.
+4. Add the digest to `artifact_hashes` of a final checkpoint with `state: COMPLETE` and `resume_allowed: false`.
+
+Any later file change needs a new manifest, digest, and checkpoint.
 
 Report completed vs incomplete phases, actual checks, unverified items, unresolved decisions, and the next safe action. Claim no independent review, live validation, deployment, or completion without direct evidence. Hand the candidate to the Orchestrator for Independent Verification; do not run Release Readiness or publish.

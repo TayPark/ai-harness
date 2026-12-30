@@ -1648,12 +1648,13 @@
               "minLength": 1
             }
           },
-          "original_scores": {
+          "original_verdicts": {
             "type": "array",
             "items": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 5
+              "enum": [
+                "PASS",
+                "FAIL"
+              ]
             }
           },
           "evidence": {
@@ -1690,10 +1691,11 @@
             "type": "string",
             "minLength": 1
           },
-          "final_score": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 5
+          "final_verdict": {
+            "enum": [
+              "PASS",
+              "FAIL"
+            ]
           },
           "remaining": {
             "type": "string",
@@ -1703,10 +1705,10 @@
         "required": [
           "dimension_id",
           "reviewer_ids",
-          "original_scores",
+          "original_verdicts",
           "evidence",
           "decision",
-          "final_score",
+          "final_verdict",
           "remaining"
         ],
         "additionalProperties": false
@@ -1916,58 +1918,68 @@
                   ]
                 }
               },
-              "scores": {
+              "verdicts": {
                 "type": "object",
                 "properties": {
                   "clarity": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "completeness": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "decomposition": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "interface_contracts": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "implementability": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "testability": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "reproducibility": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "reliability": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "observability": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   },
                   "agent_executability": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 5
+                    "enum": [
+                      "PASS",
+                      "FAIL"
+                    ]
                   }
                 },
                 "required": [
@@ -2073,7 +2085,7 @@
               "role",
               "primary",
               "secondary",
-              "scores",
+              "verdicts",
               "evidence",
               "critical_blockers",
               "gate_results",

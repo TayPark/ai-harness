@@ -19,6 +19,8 @@ Logical types follow `schemas/normalized-requirements.schema.json`, `schemas/ass
 | **H** | Re-run A-F without inheriting prior conclusions | revised source, same rubric/policy | new assessment, deltas, remaining findings | I |
 | **I** | Validate and emit final artifacts | assessment, revision metadata | `assessment.json`, `assessment.md`, validation results | user |
 
+Internal IDs here use three digits (`R-001`). They are separate from the two-digit plan IDs (`R-01`, `AC-01`) in `requirement_map` and gate reports; keep the source's own ID in the requirement text and map between them explicitly.
+
 ID & severity rules: `R-001`, `C-001`, `F-001`, `G-001` follow source order (retain `R` identity across revisions); sort unordered references lexically; dimensions follow rubric order. Severities: `CRITICAL` (prevents safe implementation/verification), `HIGH` (major assumptions/integration risk), `MEDIUM` (quality/reliability/maintenance), `LOW` (minor precision).
 
 Failure policy: invalid source blocks; missing evidence becomes a gap; failed normalization stops evaluation; schema/consistency errors block publication; missing optional tools continue with stated reduced capability; failed preservation blocks revision adoption; unavailable indispensable decision returns `BLOCKED`. Do not auto-retry external calls.

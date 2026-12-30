@@ -86,7 +86,7 @@ filesystem is unavailable, return the contents inline and state which files were
 7. For COMPARE assess both sources separately with identical policy and rubric. Report
    dimension deltas, changed requirements, and gate changes. Do not blend source evidence.
 8. Build assessment.json and assessment.md in memory from the same report values. Include
-   Summary, Dimension Scores, Requirements Inventory, Critical Blockers, Component Contracts,
+   Summary, Dimension Verdicts, Requirements Inventory, Critical Blockers, Component Contracts,
    Integration and Dependency Gaps, Prioritized Recommendations, Acceptance Gates,
    Multi-Agent Review, Reassessment, Validation Results and Final Verdict.
 9. Validate each assessment in memory with `validate(report, prompt_text)` from

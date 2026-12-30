@@ -8,7 +8,7 @@ Assess release readiness from evidence; challenge weak finding dispositions and 
 
 ## Preconditions
 
-1. Read the current workflow record, frozen candidate manifest and hashes, approved scope, and Independent Verification report.
+1. Read the current workflow record, frozen candidate manifest and hashes, approved scope, and the latest `verification-report-<attempt>.md` with its gate report.
 2. Require Independent Verification `PASS` for the exact same frozen candidate hash. If Independent Verification is missing, `FAIL`, `BLOCKED`, `UNVERIFIED`, not independent, or bound to a different hash, set Release Readiness to `BLOCKED`.
 3. Run this gate before publication. Do not use a merge, tag, push, or release result as evidence for this gate.
 4. Confirm `release_in_scope` is `true` before producing `PASS`. `NOT_REQUIRED` is allowed only when `release_in_scope` is `false`.
@@ -43,7 +43,7 @@ Provide evidence for installation, update, and recovery. Each procedure must sta
 - Set `PASS` only when `release_in_scope` is `true`, Independent Verification is `PASS` for the same candidate hash, and every required row has passing evidence (`PASS`, or source-backed `N_A_WITH_RATIONALE` for `SLO` only).
 - Set `FAIL` when evidence shows a required condition failed. Set `BLOCKED` when required policy or evidence is missing or `UNVERIFIED`.
 - Write a typed report conforming to `skills/spec-driven-development/02-assessment/sdd-02-assess-implementation-spec/schemas/gate-report.schema.json` with `gate_name: RELEASE_READINESS`, bound to `workflow_id` and the frozen candidate hash (`input_hash`). List every evidence item and finding disposition.
-- Validate the typed report against the workflow record before returning it to the Orchestrator. Publication can start only after this gate returns `PASS` and passes local validation.
+- Validate the typed report against the workflow record before returning it to the Orchestrator. Publication can start only after this gate returns `PASS` and passes local validation. For `T3`, publication also needs the user's explicit approval of this candidate digest.
 
 ## Sample typed report and validation
 

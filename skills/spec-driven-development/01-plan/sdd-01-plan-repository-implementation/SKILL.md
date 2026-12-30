@@ -46,6 +46,8 @@ Approved scope: none | <the scope the user approved>
 
 Default to `PENDING_USER_APPROVAL`. Set `APPROVED` only when the user explicitly authorizes implementation of that plan, and record the evidence, plan version, and approved scope. Plan creation, silence, or a review request is not approval.
 
+In the gated SDD workflow, leave this block at `PENDING_USER_APPROVAL` permanently. The approval lives only in `approval-record.json`, because editing the plan would change the hash that the user approved. Update the block only for standalone plans.
+
 ## Output
 
 Lead with the current state, then ordered phases with checkable completion conditions, then unresolved decisions and the approval record. Ask only for decisions that block correctness or authorization; continue independent analysis meanwhile.

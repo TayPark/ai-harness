@@ -183,6 +183,7 @@ def validate_workflow_record(record,expected_matrix,gate_reports=None,approval_f
             if denied['expected_result']!='BLOCKED' or denied['observed_result']!='BLOCKED' or denied['exit_code']==0 or not denied['evidence_id']: errors.append('sandbox deny probe evidence invalid')
             if allowed['expected_result']!='SUCCESS' or allowed['observed_result']!='SUCCESS' or allowed['exit_code']!=0 or not allowed['evidence_id']: errors.append('sandbox scoped-output probe evidence invalid')
         if not record['sandbox']['policy_hash'] or not record['sandbox']['profile_hash']: errors.append('VERIFIED sandbox hashes missing')
+        if any(record['environment'][f'sandbox_{k}']!=record['sandbox'][k] for k in ('policy_hash','profile_hash')): errors.append('VERIFIED sandbox hashes differ from environment')
     for gate_name,state in record['gate_state_map'].items():
         if state['status']=='NOT_RUN' and state['attempt']!=0: errors.append(f'{gate_name} NOT_RUN attempt must be zero')
         if state['status']!='NOT_RUN' and state['attempt']<1: errors.append(f'{gate_name} run attempt must be positive')

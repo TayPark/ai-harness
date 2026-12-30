@@ -16,7 +16,7 @@ Stabilize a deployed release against `O1`-`O7`, close incidents via evidence-bou
 ## 1. Post-Launch Observation & Stabilization (`O1`–`O7`)
 
 1. Bind the record to the deployed candidate digest, deployment timestamp, risk tier (`T1`/`T2`/`T3`), and active domain profiles (`core`, `data-cdc`, `systems-integration`, `ai-agent`).
-2. Track the required observation window (`max(min_time_window, min_representative_cycles)`). While elapsed exposure is incomplete and baseline controls (`O2`–`O5`) pass, keep status as `PENDING_OBSERVATION`.
+2. Track the required observation window (`max(min_time_window, min_representative_cycles)`). While elapsed exposure is incomplete and baseline controls (`O2`–`O5`) pass, keep status as `PENDING_OBSERVATION`. If a control or SLO breaches, set `FAIL`, run the rollback or recovery procedure from the `sdd-05` report within the user's authorization, and restart the observation window after the fix is deployed.
 3. Verify live signals per `sdlc-stage-rubrics` `O1`-`O6` plus applicable profile signals: `D4` freshness, volume anomalies, CDC lag, DLQ/checkpoint recovery; `S4` connector health, credential/certificate expiry alerts, dependency fallback; `A4` online quality sampling, per-category drift alerts, `cost_per_successful_task`, `p50`/`p95` latency.
 
 ## 2. Incident Closure & 5 Whys Feedback Loop (`O7`)

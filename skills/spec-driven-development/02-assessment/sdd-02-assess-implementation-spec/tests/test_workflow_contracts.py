@@ -438,3 +438,23 @@ def test_agent_execution_pass_requires_passing_sandbox_probe_evidence():
     report["evidence"][0]["result"] = "PASS"
     report["report_hash"] = canonical_report_hash(report)
     assert validate_gate_report(report, workflow) == []
+
+
+def test_environment_sandbox_hashes_are_nullable_until_verified():
+    workflow = make_workflow()
+    workflow["environment"].update(sandbox_policy_hash=None, sandbox_profile_hash=None)
+    workflow["sandbox"].update(status="UNAVAILABLE", policy_hash=None, profile_hash=None)
+    assert validate_workflow_record(workflow, MATRIX) == []
+
+    workflow["sandbox"].update(status="VERIFIED", policy_hash="a" * 64, profile_hash="b" * 64)
+    assert "VERIFIED sandbox hashes differ from environment" in validate_workflow_record(workflow, MATRIX)
+
+
+def test_reviewer_verdicts_are_binary():
+    schema = json.loads((SCHEMAS / "assessment.schema.json").read_text())
+    reviewer = schema["properties"]["run_metadata"]["properties"]["reviewers"]["items"]
+    assert "scores" not in reviewer["properties"]
+    verdicts = Draft202012Validator(reviewer["properties"]["verdicts"])
+    dimensions = reviewer["properties"]["verdicts"]["properties"]
+    assert verdicts.is_valid({key: "PASS" for key in dimensions})
+    assert not verdicts.is_valid({key: 5 for key in dimensions})
