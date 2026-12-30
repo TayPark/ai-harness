@@ -104,7 +104,8 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch, changed: s
 
 @pytest.mark.parametrize(
     "changed",
-    ["scripts/check_test_gaming.py", "skills/evaluate-with-rubric/scripts/compare_runs.py", "tests/fixtures/x.json"],
+    ["scripts/check_test_gaming.py", "skills/evaluate-with-rubric/scripts/compare_runs.py", "tests/fixtures/x.json",
+     "scripts/게이트.py", "harness/훅.py"],
 )
 def test_protected_gate_paths_escalate_to_t2(tmp_path: Path, capsys, changed: str) -> None:
     work, _ = _init_repo_with_remote(tmp_path)

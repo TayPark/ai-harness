@@ -445,6 +445,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--require-win", action="store_true", help="In gate mode, only STATISTICAL_WIN exits 0.")
     args = parser.parse_args(argv)
+    if args.require_win and args.mode != "gate":
+        parser.error("--require-win requires --mode gate")
 
     try:
         baseline = load_json(args.baseline.expanduser().resolve(strict=True))

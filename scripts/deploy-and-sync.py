@@ -46,7 +46,7 @@ def _python_exe(repo: Path) -> str:
 def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
     if tier == "T1" and any(
         f.startswith("harness/") or IS_PROTECTED_GATE_FILE(f)
-        for f in _git_out(repo, ["diff", "--name-only", "--no-renames", f"{base}...HEAD"]).splitlines()
+        for f in _git_out(repo, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", f"{base}...HEAD"]).splitlines()
     ):
         tier = "T2"
         print("Effective risk tier raised to T2 for harness, gate, or release changes")

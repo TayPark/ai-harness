@@ -452,6 +452,12 @@ class TestCompareRuns(unittest.TestCase):
                     self.assertEqual(exit_code(verdict, "--mode", "gate"), gate)
                     self.assertEqual(exit_code(verdict, "--mode", "gate", "--require-win"), require_win)
 
+            for extra in (["--require-win"], ["--mode", "analysis", "--require-win"]):
+                with self.subTest(extra=extra), mock.patch("sys.stderr", new_callable=lambda: __import__("io").StringIO()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        compare_runs.main([*base_args, *extra])
+                    self.assertEqual(ctx.exception.code, 2)
+
             invalid = {"validation_status": "INVALID", "comparison_verdict": "INVALID", "errors": ["x"]}
             for extra in ([], ["--mode", "gate"]):
                 with mock.patch.object(compare_runs, "compare", return_value=invalid), \
