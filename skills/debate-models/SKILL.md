@@ -1,6 +1,6 @@
 ---
 name: debate-models
-description: Falsification-driven 2-model unanimous claim review (ACH, up to 3 rounds) over Aside Web or local CLIs. Use when a design decision needs structured adversarial debate.
+description: Falsification-driven 2-model unanimous claim review (ACH, up to 3 rounds) over the system default browser or local CLIs. Use when a design decision needs structured adversarial debate.
 ---
 
 # Debate Models (Falsification-Driven ACH Protocol)
@@ -12,7 +12,7 @@ description: Falsification-driven 2-model unanimous claim review (ACH, up to 3 r
 
 | Preset | Peer A | Peer B | Transport | When to choose |
 | --- | --- | --- | --- | --- |
-| `web-pair` | Web ChatGPT (highest reasoning) | Web Gemini (`Neon High`) | [references/transport-aside-web.md](references/transport-aside-web.md) | Conserve local CLI/API token budget |
+| `web-pair` | Web ChatGPT (highest reasoning) | Web Gemini (`Neon High`) | [references/transport-web-browser.md](references/transport-web-browser.md) | Conserve local CLI/API token budget |
 | `local-pair` | Local `codex` CLI (explicit model/effort) | Local `gemini` CLI (explicit model) | [references/transport-local-cli.md](references/transport-local-cli.md) | Local token budget is ample or fast non-interactive automation is preferred |
 | `hybrid-pair` | Explicit Web or Local peer | Explicit cross-family peer | Both transport guides | Explicitly requested by the user |
 

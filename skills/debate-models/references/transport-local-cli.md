@@ -1,6 +1,6 @@
 # Transport Reference: Local CLI (`local-pair` / `hybrid-pair`)
 
-Use local CLIs when token budget is ample, non-interactive automation is preferred, or Aside is unavailable.
+Use local CLIs when token budget is ample, non-interactive automation is preferred, or the system default browser cannot be controlled.
 
 ## Supported Local Backends
 

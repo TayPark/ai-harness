@@ -68,10 +68,10 @@ Independent of the runtime `Orchestrator`, the **SSOT Foundation CLI** (`harness
 
 | Skill | Use it when |
 | --- | --- |
-| [`ask-to-chatgpt`](skills/ask-to-chatgpt/SKILL.md) | You want to query Web ChatGPT (highest reasoning) via Aside CLI to conserve local CLI/API tokens. |
-| [`ask-to-gemini`](skills/ask-to-gemini/SKILL.md) | You want to query Web Gemini (`Neon High`) via Aside CLI to conserve local CLI/API tokens. |
-| [`debate-models`](skills/debate-models/SKILL.md) | You need a falsification-driven 2-model debate (ACH, up to 3 rounds) with explicitly declared peers and transport (`web-pair` via Aside to save local tokens, or `local-pair` via `codex` + `gemini` CLI when tokens are ample). |
-| [`evaluate-with-rubric`](skills/evaluate-with-rubric/SKILL.md) | You need a privacy-filtered evidence packet, an independent read-only critic (Aside Web or local CLI), and local deterministic JSON validation. |
+| [`ask-to-chatgpt`](skills/ask-to-chatgpt/SKILL.md) | You want to query Web ChatGPT (highest reasoning) via your system default browser to conserve local CLI/API tokens. |
+| [`ask-to-gemini`](skills/ask-to-gemini/SKILL.md) | You want to query Web Gemini (`Neon High`) via your system default browser to conserve local CLI/API tokens. |
+| [`debate-models`](skills/debate-models/SKILL.md) | You need a falsification-driven 2-model debate (ACH, up to 3 rounds) with explicitly declared peers and transport (`web-pair` via the system default browser to save local tokens, or `local-pair` via `codex` + `gemini` CLI when tokens are ample). |
+| [`evaluate-with-rubric`](skills/evaluate-with-rubric/SKILL.md) | You need a privacy-filtered evidence packet, an independent read-only critic (web model or local CLI), and local deterministic JSON validation. |
 
 ### Requirements, implementation, and release
 
@@ -201,8 +201,8 @@ Every packaged skill enforces explicit activation boundaries and pre-flight gate
 | Skill | Use when | Do NOT use when | Mandatory pre-flight guardrail |
 | --- | --- | --- | --- |
 | `anti-slop` | Drafting EN/KO prose (`draft`) or stripping observable slop from supplied docs (`postprocess`) | Factual rewriting or code review | Declare `draft` vs `postprocess`; never save cover letters to disk; run `check_slop.py --strict` |
-| `ask-to-chatgpt` | Single-shot Web ChatGPT query via Aside CLI | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm Aside CLI, login, and highest reasoning before sending; never substitute models silently |
-| `ask-to-gemini` | Single-shot Web Gemini (`Neon High`) query via Aside CLI | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm Aside CLI, login, Chat mode, and `Neon` + `High` before sending; use Quill-safe `insertText` |
+| `ask-to-chatgpt` | Single-shot Web ChatGPT query via the system default browser | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm browser control, login, and highest reasoning before sending; never substitute models silently |
+| `ask-to-gemini` | Single-shot Web Gemini (`Neon High`) query via the system default browser | Multi-round debate (`debate-models`) or rubric scoring (`evaluate-with-rubric`) | Confirm browser control, login, Chat mode, and `Neon` + `High` before sending; use Quill-safe text insertion |
 | `debate-models` | High-stakes decision needing 2-node ACH falsification (up to 3 rounds) | Single-shot lookup (`ask-to-*`) or rubric scoring (`evaluate-with-rubric`) | Explicitly declare Peer A, Peer B, and transport (`web-pair` vs `local-pair` vs `hybrid-pair`) before Round 1 |
 | `enhance-prompt` | Rewriting a rough request into a grounded, stage-matched prompt for a coding agent | Full requirements elicitation (`interview-for-requirements`), specification gating (`sdd-02`), or executing the draft's task | Inspect the repository read-only; never invent requirements, paths, or targets; return `PASS_THROUGH` when the draft is already sufficient |
 | `evaluate-with-rubric` | Reproducible binary Pass/Fail rubric evaluation of a file or directory | Unstructured Q&A (`ask-to-*`) or open-ended debate (`debate-models`) | Pass deterministic checks first; declare critic backend; inspect packet before sharing; validate JSON locally |
