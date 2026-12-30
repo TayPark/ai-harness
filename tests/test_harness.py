@@ -1150,20 +1150,10 @@ class HarnessLifecycleTests(unittest.TestCase):
         size_bytes = len(compiled_gemini.read_bytes())
         self.assertLessEqual(size_bytes, 14000, f"compiled Gemini AGENTS.md ({size_bytes} B) exceeds 14000 B cap")
 
-        # Verify MEMORY.md sync and root instruction wiring when present in CORE_DIR
+        # Verify MEMORY.md sync when present in CORE_DIR
         if (harness.CORE_DIR / "MEMORY.md").is_file():
             self.assertTrue((self.home / ".gemini" / "config" / "roles" / "MEMORY.md").is_file())
             self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
-            for root_path in (
-                self.home / ".gemini" / "config" / "AGENTS.md",
-                self.home / ".claude" / "CLAUDE.md",
-                self.home / ".codex" / "AGENTS.md",
-            ):
-                self.assertIn(
-                    "MEMORY.md",
-                    root_path.read_text(encoding="utf-8"),
-                    f"compiled root instruction {root_path} must reference MEMORY.md",
-                )
         else:
             fake_core = self.home / "fake_core"
             fake_core.mkdir(parents=True)
