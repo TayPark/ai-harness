@@ -84,42 +84,48 @@
       "class": "bounded_rsi",
       "scope": "Propose and trial-delete guidance text in a scratch copy, then run the full gate.",
       "owner": "agent",
-      "enforcement_paths": ["scripts/deploy-and-sync.py", "skills/anti-slop/scripts/check_slop.py", "tests/test_agent_text_invariants.py"]
+      "enforcement_paths": ["scripts/deploy-and-sync.py", "skills/anti-slop/scripts/check_slop.py", "tests/test_agent_text_invariants.py"],
+      "policy_paths": []
     },
     {
       "id": "B2",
       "class": "bounded_rsi",
       "scope": "Fix a deterministic checker defect with a test that fails before and passes after.",
       "owner": "agent+independent_reviewer",
-      "enforcement_paths": ["scripts/check_test_gaming.py", ".github/workflows/eval-gates.yml"]
+      "enforcement_paths": ["scripts/check_test_gaming.py", ".github/workflows/eval-gates.yml"],
+      "policy_paths": []
     },
     {
       "id": "B3",
       "class": "bounded_rsi",
       "scope": "Run paired comparisons and report verdicts without changing thresholds.",
       "owner": "agent",
-      "enforcement_paths": ["skills/evaluate-with-rubric/scripts/compare_runs.py", "skills/evaluate-with-rubric/scripts/calibrate_judge.py"]
+      "enforcement_paths": ["skills/evaluate-with-rubric/scripts/compare_runs.py", "skills/evaluate-with-rubric/scripts/calibrate_judge.py"],
+      "policy_paths": []
     },
     {
       "id": "B4",
       "class": "hitl_locked",
       "scope": "Golden labels, baselines, gate configs, and promotion of prod failures into datasets.",
       "owner": "human",
-      "enforcement_paths": ["tests/fixtures/harness_golden_trajectories.json", "skills/evaluate-with-rubric/references/eval-lifecycle.md", "scripts/check_test_gaming.py"]
+      "enforcement_paths": ["tests/fixtures/harness_golden_trajectories.json", "scripts/check_test_gaming.py"],
+      "policy_paths": ["skills/evaluate-with-rubric/references/eval-lifecycle.md"]
     },
     {
       "id": "B5",
       "class": "hitl_locked",
       "scope": "Merge, push, deploy, and T3 sign-off.",
       "owner": "human",
-      "enforcement_paths": ["scripts/deploy-and-sync.py", "skills/sdlc-stage-rubrics/scripts/evaluate_sdlc_gate.py", "harness/core/ROUTING.md"]
+      "enforcement_paths": ["scripts/deploy-and-sync.py", "skills/sdlc-stage-rubrics/scripts/evaluate_sdlc_gate.py"],
+      "policy_paths": ["harness/core/ROUTING.md"]
     },
     {
       "id": "B6",
       "class": "hitl_locked",
       "scope": "Safety, consent, read-only collection, and secrets rules.",
       "owner": "human",
-      "enforcement_paths": ["harness/core/AGENTS.md", "harness/scripts/harness.py", "tests/test_read_only_guard.py"]
+      "enforcement_paths": ["harness/scripts/harness.py", "tests/test_read_only_guard.py"],
+      "policy_paths": ["harness/core/AGENTS.md"]
     }
   ]
 }

@@ -1,6 +1,6 @@
 # 개선 방향 자산화 · 2026-12-30
 
-사람이 승인·차단할 때 써 온 판단 기준을 저장소 자산으로 옮긴 문서임. 기계 판독용 원본은 [`improvement-direction.json`](improvement-direction.json)이고, [`tests/test_improvement_direction_asset.py`](../tests/test_improvement_direction_asset.py)가 두 파일의 ID 일치와 참조 경로 존재를 검사함. 표기: 사실은 커밋·파일로 확인한 내용, 추정은 `추정`, 확인하지 못한 내용은 `UNVERIFIED`.
+사람이 승인·차단할 때 써 온 판단 기준을 저장소 자산으로 옮긴 문서임. 기계 판독용 원본은 [`improvement-direction.json`](improvement-direction.json)이고, [`tests/test_improvement_direction_asset.py`](../tests/test_improvement_direction_asset.py)가 이 문서 표의 첫 열 ID와 JSON ID가 양방향으로 같은지, 참조한 경로와 커밋이 있는지 검사함. 표기: 사실은 커밋·파일로 확인한 내용, 추정은 `추정`, 확인하지 못한 내용은 `UNVERIFIED`.
 
 ## 결론
 
@@ -30,21 +30,21 @@
 | H2 | 삭제에는 관측 또는 강제가 필요 | 프로브가 해당 행동을 관측할 수 있거나 코드가 이미 강제함 | 둘 다 아니면 복원하고 미측정으로 표시 | `6bc81e7`, `79e7941` |
 | H3 | 게이트를 약하게 만들지 않음 | 보호 경로 수정에 사유가 적힌 `Gate-Edit` 트레일러와 수정 전 실패하는 테스트가 있음 | 기준값·픽스처·골든 라벨·검증 스크립트를 트레일러 없이, 또는 평가 대상과 같은 변경에서 수정 | `1c863bf`, `2a670f0`, `scripts/check_test_gaming.py` |
 | H4 | 산문 주장과 코드가 일치 | 강제한다고 적은 모든 규칙이 그것을 참으로 만드는 스크립트나 테스트를 가리킴 | 정의되지 않은 규칙, 저장소에 없는 도구, 코드가 하지 않는 강제를 인용 | `c57adce`, `79e7941`, 삭제 계획 A3-A6 |
-| H5 | 고정한 리비전의 독립 검토 | T2/T3 변경에 별도 맥락이 작성하고 검토한 HEAD에 묶인 `ReviewVerdict`가 있음 | 자기 검토, 다른 리비전 대상, 검토 불가. 이 경우 미검증으로 기록 | `e4ed665`, `4df3c08`, `harness/core/ROUTING.md` |
+| H5 | 고정한 리비전의 독립 검토 | T2/T3 변경에 별도 맥락이 작성하고 검토한 HEAD에 묶인 `ReviewVerdict`가 있음 | 자기 검토, 다른 리비전 대상, 검토 불가. 이 경우 미검증으로 기록 | `e4ed665`, `4df3c08`, `harness/core/ROUTING.md`(정책 산문) |
 | H6 | 안전 규칙은 무효 결과로 지우지 않음 | 안전·동의·읽기 전용·비밀정보 규칙은 사람의 명시적 결정과 대체 통제가 있을 때만 바꿈 | "차이 없음" ablation 결과를 근거로 안전·승인 규칙을 삭제 | `94e0b61`("Safety ... untested and unchanged"), 삭제 계획의 "유지할 내용" |
 
 H1과 H2는 측정의 질을, H3과 H4는 게이트의 정직성을, H5와 H6은 승인 권한을 다룸. 하나라도 차단 조건에 걸리면 다른 기준을 충족해도 통과하지 않음(비보상 규칙). 이 규칙은 `eval-lifecycle.md` 6절의 비보상 게이트 원칙을 승인 단계에 적용한 것임(추정: 과거 승인자가 이 순서로 판단했다는 기록은 없음).
 
 ## 3. Bounded-RSI와 HITL 고정 영역
 
-| ID | 구분 | 범위 | 담당 | 강제 위치 |
-|---|---|---|---|---|
-| B1 | Bounded-RSI | 임시 사본에서 지침 문구를 제안·시험 삭제하고 전체 게이트 실행 | 에이전트 | `scripts/deploy-and-sync.py`, `skills/anti-slop/scripts/check_slop.py`, `tests/test_agent_text_invariants.py` |
-| B2 | Bounded-RSI | 결정론적 검사기의 결함을 수정 전 실패하는 테스트와 함께 고침 | 에이전트 + 독립 검토자 | `scripts/check_test_gaming.py`, `.github/workflows/eval-gates.yml` |
-| B3 | Bounded-RSI | 기준값을 바꾸지 않고 paired 비교를 실행해 판정 보고 | 에이전트 | `compare_runs.py`, `calibrate_judge.py` |
-| B4 | HITL 고정 | 골든 라벨, baseline, 게이트 설정, 운영 실패의 데이터셋 편입 | 사람 | `tests/fixtures/harness_golden_trajectories.json`, `eval-lifecycle.md`, `check_test_gaming.py` |
-| B5 | HITL 고정 | 머지, 푸시, 배포, T3 서명 | 사람 | `scripts/deploy-and-sync.py`, `evaluate_sdlc_gate.py`, `harness/core/ROUTING.md` |
-| B6 | HITL 고정 | 안전, 동의, 읽기 전용 수집, 비밀정보 규칙 | 사람 | `harness/core/AGENTS.md`, `harness/scripts/harness.py`, `tests/test_read_only_guard.py` |
+| ID | 구분 | 범위 | 담당 | 강제 코드 | 정책 문서(산문) |
+|---|---|---|---|---|---|
+| B1 | Bounded-RSI | 임시 사본에서 지침 문구를 제안·시험 삭제하고 전체 게이트 실행 | 에이전트 | `scripts/deploy-and-sync.py`, `skills/anti-slop/scripts/check_slop.py`, `tests/test_agent_text_invariants.py` | 없음 |
+| B2 | Bounded-RSI | 결정론적 검사기의 결함을 수정 전 실패하는 테스트와 함께 고침 | 에이전트 + 독립 검토자 | `scripts/check_test_gaming.py`, `.github/workflows/eval-gates.yml` | 없음 |
+| B3 | Bounded-RSI | 기준값을 바꾸지 않고 paired 비교를 실행해 판정 보고 | 에이전트 | `compare_runs.py`, `calibrate_judge.py` | 없음 |
+| B4 | HITL 고정 | 골든 라벨, baseline, 게이트 설정, 운영 실패의 데이터셋 편입 | 사람 | `tests/fixtures/harness_golden_trajectories.json`, `check_test_gaming.py` | `eval-lifecycle.md` |
+| B5 | HITL 고정 | 머지, 푸시, 배포, T3 서명 | 사람 | `scripts/deploy-and-sync.py`, `evaluate_sdlc_gate.py` | `harness/core/ROUTING.md` |
+| B6 | HITL 고정 | 안전, 동의, 읽기 전용 수집, 비밀정보 규칙 | 사람 | `harness/scripts/harness.py`, `tests/test_read_only_guard.py` | `harness/core/AGENTS.md` |
 
 경계의 원칙은 "평가받는 쪽이 자기 기준을 바꿀 수 없음"임. B1-B3에서 에이전트는 후보와 측정값을 만듦. B4-B6에서는 사람이 기준과 반영 여부를 정함. 감사 보고서가 지적한 대로 배포 CLI는 승인 기록을 입력받지 않으므로, B5의 승인과 배포 대상 일치는 여전히 호출자 책임임(`docs/harness-audit-2026-12-11.md` 2절).
 
@@ -58,7 +58,7 @@ H1과 H2는 측정의 질을, H3과 H4는 게이트의 정직성을, H5와 H6은
 | 4. 게이트·삭제 | 평가 결과 | 단일 목적 커밋, 필요하면 `Gate-Edit` | `--verify-only` 종료 0, 게이트 약화 없음(H3), 주장과 코드 일치(H4) | 에이전트 |
 | 5. 사람 승격 | 커밋, `ReviewVerdict` | 머지·배포, JSON 레지스트리 갱신 | 독립 검토 PASS(H5), 안전 규칙 변경은 사람 결정(H6) | 사람 |
 
-새 기준이 생기면 5단계에서 `improvement-direction.json`에 ID를 추가하고 이 문서에 같은 ID를 적음. 둘 중 하나만 바뀌면 드리프트 테스트가 실패함.
+새 기준이 생기면 5단계에서 `improvement-direction.json`에 ID를 추가하고 이 문서에 같은 ID를 적음. 한쪽에만 ID를 추가하거나 표의 행을 지우면 드리프트 테스트가 실패함.
 
 ## 5. 외부 자료와 형식 선택
 
@@ -88,5 +88,5 @@ H1과 H2는 측정의 질을, H3과 H4는 게이트의 정직성을, H5와 H6은
 
 ## 6. 남은 일
 
-- 드리프트 테스트는 ID와 참조 경로가 있는지만 검사함. 기준의 뜻이 실제 승인 결정과 맞는지는 다음 승인 때 사람이 확인해야 함.
+- 드리프트 테스트는 ID 집합의 일치와 참조 대상의 존재만 검사함. 기준의 뜻이 실제 승인 결정과 맞는지는 다음 승인 때 사람이 확인해야 함.
 - H1-H6을 과거 승인에 소급 적용한 결과는 기록하지 않음. 다음 B 항목(삭제 계획 B1-B6) 측정 때 처음 적용해 볼 수 있음.
