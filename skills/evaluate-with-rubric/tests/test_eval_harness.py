@@ -422,6 +422,42 @@ class TestCompareRuns(unittest.TestCase):
         self.assertEqual(res["pairwise"]["missing_orders"], 1)
         self.assertTrue(any("missing reverse-order" in f for f in res["gate_failures"]))
 
+    def test_cli_exit_codes_analysis_vs_gate_mode(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs.json"
+            runs.write_text(json.dumps({"records": []}), encoding="utf-8")
+            base_args = ["--baseline", str(runs), "--candidate", str(runs)]
+
+            def exit_code(verdict: str, *extra: str) -> int:
+                result = {"validation_status": "VALID", "comparison_verdict": verdict}
+                with mock.patch.object(compare_runs, "compare", return_value=result), \
+                        mock.patch("sys.stdout", new_callable=lambda: __import__("io").StringIO()) as out:
+                    code = compare_runs.main([*base_args, *extra])
+                self.assertEqual(json.loads(out.getvalue())["mode"], "gate" if "gate" in extra else "analysis")
+                return code
+
+            expected = {
+                "STATISTICAL_WIN": (0, 0, 0),
+                "NO_STATISTICAL_WIN": (0, 0, 1),
+                "STATISTICAL_REGRESSION": (0, 1, 1),
+                "DESCRIPTIVE_ONLY": (0, 1, 1),
+                "FAIL_GATE": (1, 1, 1),
+                "UNKNOWN_VERDICT": (0, 1, 1),
+            }
+            for verdict, (analysis, gate, require_win) in expected.items():
+                with self.subTest(verdict=verdict):
+                    self.assertEqual(exit_code(verdict), analysis)
+                    self.assertEqual(exit_code(verdict, "--mode", "gate"), gate)
+                    self.assertEqual(exit_code(verdict, "--mode", "gate", "--require-win"), require_win)
+
+            invalid = {"validation_status": "INVALID", "comparison_verdict": "INVALID", "errors": ["x"]}
+            for extra in ([], ["--mode", "gate"]):
+                with mock.patch.object(compare_runs, "compare", return_value=invalid), \
+                        mock.patch("sys.stdout", new_callable=lambda: __import__("io").StringIO()):
+                    self.assertEqual(compare_runs.main([*base_args, *extra]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

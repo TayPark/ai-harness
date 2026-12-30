@@ -37,5 +37,6 @@ Shared evaluation methodology for all rubric families; domain scales, hard-fail 
 
 1. Separate three CI tiers: Fast PR checks (deterministic package, schema, slop, and unit tests), Targeted PR evals (impacted golden categories), and Full release/model-switch evals (full golden suite, judge calibration, regression, and efficiency).
 2. Enforce per-category floors and regression tolerances via `--gate-config` so an aggregate gain cannot mask a critical-category regression. Missing or stale required evidence returns blocking `INCONCLUSIVE`, never `PASS`.
+   For release gating, run `compare_runs.py --mode gate`, which exits 1 on `STATISTICAL_REGRESSION`, `DESCRIPTIVE_ONLY`, `FAIL_GATE`, or `INVALID`. Add `--require-win` to accept only `STATISTICAL_WIN`. The default `--mode analysis` exits 1 only on `FAIL_GATE` or `INVALID`. Pass the saved JSON to `deploy-and-sync.py --comparison-file`, which blocks release unless the file is `VALID` with `STATISTICAL_WIN` or `NO_STATISTICAL_WIN`.
 3. Anchor baselines, gate configs, golden labels, and verifier scripts so an evaluated PR cannot silently weaken its own thresholds.
 4. Close the feedback loop: every production failure or judge misjudgment must be human-adjudicated and sanitized before entering a versioned golden dataset (`source: "prod_failure"`, `incident_id`). Run the full suite before switching models.

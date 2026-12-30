@@ -437,6 +437,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-inconsistency-rate", type=float, default=0.15)
     parser.add_argument("--max-chars", type=int, help="Optional non-destructive output character budget.")
     parser.add_argument("--gate-config", type=Path, help="Optional per-category non-compensatory gate JSON.")
+    parser.add_argument(
+        "--mode",
+        choices=("analysis", "gate"),
+        default="analysis",
+        help="analysis: fail only on INVALID/FAIL_GATE. gate: also fail on STATISTICAL_REGRESSION/DESCRIPTIVE_ONLY.",
+    )
+    parser.add_argument("--require-win", action="store_true", help="In gate mode, only STATISTICAL_WIN exits 0.")
     args = parser.parse_args(argv)
 
     try:
@@ -461,9 +468,14 @@ def main(argv: list[str] | None = None) -> int:
         max_chars=args.max_chars,
         gate_config=gate_cfg,
     )
+    result["mode"] = args.mode
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False))
-    if result["validation_status"] != "VALID" or result["comparison_verdict"] == "FAIL_GATE":
+    verdict = result["comparison_verdict"]
+    if result["validation_status"] != "VALID" or verdict == "FAIL_GATE":
         return 1
+    if args.mode == "gate":
+        allowed = ("STATISTICAL_WIN",) if args.require_win else ("STATISTICAL_WIN", "NO_STATISTICAL_WIN")
+        return 0 if verdict in allowed else 1
     return 0
 
 
