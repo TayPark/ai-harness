@@ -141,13 +141,25 @@ python3 ~/repositories/ai-harness/harness/scripts/harness.py restore latest
 
 ### Antigravity hooks and CI gates
 
-For Antigravity, `harness.py sync` registers 6 hook entries backed by 4 subcommands: `hook-sync` (`SessionStart`), `hook-guard` (`PreToolUse`), `hook-budget` (`PreInvocation`, `Stop`), and `hook-telemetry` (`PostToolUse`, `Stop`).
+For Antigravity, `harness.py sync` registers 4 hook entries backed by 3 subcommands: `hook-sync` (`SessionStart`), `hook-guard` (`PreToolUse`), and `hook-budget` (`PreInvocation`, `Stop`). Set `AI_HARNESS_TELEMETRY=1` both during `sync` and at runtime to add `hook-telemetry` (`PostToolUse`, `Stop`). Claude Code gets `hook-sync` and `hook-guard`; Codex gets `hook-sync` only.
 
 - `AI_HARNESS_HOOK_MODE=enforce|audit`: default `enforce` blocks (invalid values also enforce); `audit` logs would-be blocks without blocking.
-- `AI_HARNESS_NO_HOOKS=1`: bypasses the guard hook.
+- `AI_HARNESS_NO_HOOKS=1`: bypasses the guard, budget, and telemetry hooks.
+- `AI_HARNESS_READ_ONLY=1`, or `"mode": "read_only"` in `.ai-harness/read-only-policy.json`: makes the guard deny writes. It is off by default.
 - `harness/core/TOOLCHAIN.md`: on-demand language toolchain reference copied to `roles/` by `sync`.
 - `scripts/check_test_gaming.py --base origin/main`: fails on new skip markers, test or assertion count drops, and edits to protected gate files. A protected edit passes only when every commit touching the file carries a `Gate-Edit: <reason>` trailer, so CI accepts audited gate changes.
 - `scripts/eval_trajectory.py --fixture tests/fixtures/harness_golden_trajectories.json`: replays golden agent trajectories against guardrail rules.
+
+### Release to main
+
+`scripts/deploy-and-sync.py` runs the gates, then merges, pushes, and syncs the hosts. Without `--execute` it only prints the plan, although it still fetches the base branch. Rebase the feature branch onto `origin/main` before the gates and the review; the script refuses a branch that is behind.
+
+```sh
+.venv/bin/python scripts/deploy-and-sync.py --verify-only
+.venv/bin/python scripts/deploy-and-sync.py --risk-tier T2 --verdict-file /path/to/ReviewVerdict.json
+```
+
+`--risk-tier` is required. T2 and T3 need a passing `ReviewVerdict` for the current `HEAD` with `independent_verifier: true`, and T3 also needs `human_signoff: true`. Changes under `harness/` or to protected gate files (`scripts/`, `.github/`, `tests/fixtures/`, and the rubric evaluator scripts) count as at least T2.
 
 ### Manual skills-only symlink loop
 

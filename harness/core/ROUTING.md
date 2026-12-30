@@ -4,6 +4,12 @@
 
 Align multi-agent work across 4 binary (`PASS`/`FAIL`) gates by numbered slice (`REQ-nn` <-> `PLAN-nn` <-> `IMPL-nn` <-> `VER-nn` <-> `OP-nn`) and risk tier (`T1` / `T2` / `T3`):
 
+- `T1` (low): internal or dev-only, easily reversible, no security, PII, billing, or production impact.
+- `T2` (standard): user-facing or shared change that a standard rollback reverses.
+- `T3` (high): irreversible migration, auth or security boundary, regulated data, payments, high-blast-radius infrastructure, or autonomous external actions.
+
+The `sdlc-stage-rubrics` skill holds the full tier rules and the stage IDs below.
+
 1. **Stage 1 (`R1`-`R7`)**: Human approves risk tier, numbered requirements/plan with binary acceptance criteria, `write_scope`, and any mutating/destructive operations.
 2. **Stage 2 (`I1`-`I7`)**: Run `harness.py check-scope` against `write_scope`, confirm targeted tests and stateful rollback/recovery (`I6`), and freeze `target_revision`.
 3. **Stage 3 (`V1`-`V7`)**: Independent Reviewer/Verifier (mandatory for `T2`/`T3`) audits frozen `target_revision`, `alignment_slices`, and rollback/alert preflight (`V7`), returning `ReviewVerdict`. Human approves merges, pushes, or deployments (`human_signoff: true` mandatory for `T3`).

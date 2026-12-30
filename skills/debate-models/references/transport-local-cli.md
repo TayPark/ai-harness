@@ -15,14 +15,14 @@ Use local CLIs when token budget is ample, non-interactive automation is preferr
 1. Verify binary availability and exact flags (`command -v codex`, `command -v gemini`, `--help`) before invoking. Never guess or hardcode deprecated CLI flags.
 2. Model and effort fidelity: pass the user-requested model and reasoning/thinking flags explicitly when supported by the installed CLI. If a requested model or effort flag is unavailable or fails, report the error and stop without silent downgrade.
 3. Read-only / isolation discipline:
-   - For `consult`, `debate`, and `evaluate`, run CLIs in read-only or non-mutating mode (for example `codex exec --sandbox read-only` or equivalent) so reviewed content cannot modify workspace files.
+   - Run CLIs in read-only or non-mutating mode (for example `codex exec --sandbox read-only` or equivalent) so reviewed content cannot modify workspace files.
    - Pass prompts via stdin or a temporary prompt file outside the target directory to preserve exact line breaks and avoid shell escaping corruption.
-4. Multi-round state in `debate` mode:
+4. Multi-round state:
    - Either resume the same CLI session/thread per peer across Rounds 1-3, or pass a self-contained canonical packet (Round 1 summary + canonical claim log + fenced peer rebuttal) on each fresh invocation. Record which session strategy was used in debate metadata.
 5. Output capture and budgeting:
-   - Keep `debate` Round 1 outputs bounded (`<1,800` words) and `evaluate` outputs strictly raw JSON (strip nothing silently; fail validation if malformed).
-   - Enforce a bounded timeout per call; on timeout or non-zero exit, capture partial output and stderr. Allow at most 1 bounded transport retry per round per model. If still blocked, report the exact failure (or `BLOCKED_PARTIAL` in `debate` mode).
+   - Keep Round 1 outputs bounded (`<1,800` words).
+   - Enforce a bounded timeout per call; on timeout or non-zero exit, capture partial output and stderr. Allow at most 1 bounded transport retry per round per model. If still blocked, report the exact failure as `BLOCKED_PARTIAL`.
 
 ## Limits
 
-- Cross-family diversity in `debate` mode requires two distinct model families (for example `codex` + `gemini`). If only one family is available locally, inform the user before proceeding or pair one local CLI with one `web-pair` peer.
+- Cross-family diversity requires two distinct model families (for example `codex` + `gemini`). If only one family is available locally, inform the user and stop. Use `hybrid-pair` (one local CLI and one Web peer) only after the user approves it.

@@ -20,7 +20,7 @@ Read [references/banned-patterns.md](references/banned-patterns.md) for bilingua
 
 ## Pattern Rules (Deterministic vs. Contextual)
 
-- Deterministic S1/S2 tells: `python3 scripts/check_slop.py --strict` enforces them; recipes are in [references/banned-patterns.md](references/banned-patterns.md).
+- Deterministic tells: S1 tells are fixed on one sighting; S2 tells count only when they cluster. `python3 scripts/check_slop.py --strict` detects part of them, so after a `PASS` still compare the text with [references/banned-patterns.md](references/banned-patterns.md) by eye.
 - Contextual tells (judgment required): Replace inanimate Korean subjects (`이 결과는 ~을 보여준다` -> `이 결과를 보면 ~이다`), drop unneeded pronouns (`그`, `그녀`, `그것`, `이는`), break forced 3-adjective triads and symmetrical antitheses (`기술은 도구이고, 사람은 주체다`), vary sentence rhythm, and avoid decorative `X: Y` colon-subtitle headings.
 
 ## Mode 1: Draft Self-Review
@@ -34,11 +34,11 @@ Edit only text that exhibits observable slop. Do not infer AI authorship, change
 
 ### Process
 
-1. Identify the document's purpose, audience, supplied format rules, and explicit voice or preservation constraints. For unfamiliar formats, consult `ask-to-chatgpt` or `ask-to-gemini` and label sourced findings versus editorial choices.
+1. Identify the document's purpose, audience, supplied format rules, and explicit voice or preservation constraints. For unfamiliar formats, ask the user for the rules. Send the text to an external model only when the user asks for it.
 2. Use the generic review below, or only the matching format rubric for a resume, portfolio, or cover letter.
-3. Run `python3 scripts/check_slop.py --strict --file <path>` as a candidate detector, not for blind edits. Mark observable slop and explain each concrete issue in context; do not label prose as slop merely because it sounds formal or polished.
-4. If an edit altered protected content, restore it and report the defect separately.
-5. For a named format, iterate until every `BLOCKING` pattern in its binary rubric passes. For other document types, give a concise `PASS`/`FAIL` review per pattern.
+3. Run `python3 scripts/check_slop.py --strict --file <path>` (or pipe the text through stdin when there is no file, as with a chat-only cover letter) as a candidate detector, not for blind edits. Mark observable slop and explain each concrete issue in context; do not label prose as slop merely because it sounds formal or polished.
+4. Compare the edited text with the original. If an edit altered protected content, restore it and report the defect separately. Rerun the checker, and stop when no observable slop remains or after two passes; report what is left.
+5. For a named format, iterate until every `BLOCKING` pattern in its binary rubric passes. For other document types, report each pattern in the generic review as `present` or `not observed`.
 
 ### Generic Prose Review
 

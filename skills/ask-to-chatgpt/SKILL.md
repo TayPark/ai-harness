@@ -33,5 +33,5 @@ Local and cloud sessions both use the user's system default browser, where the u
 4. Select the highest reasoning model and effort in Chat mode (check the effort menu separately); confirm via fresh snapshot. If unselectable, close the tab, report, and stop before sending.
 5. Clear any draft in the composer. Insert the prompt without submitting it with a text-insertion action that keeps line breaks and never sends Enter. Attach only user-specified files and verify each upload completes. Confirm the composer contains the intended prompt and Send is enabled.
 6. Click Send once using a fresh snapshot. Confirm the submitted message and active generation in the same chat. If acceptance is uncertain, inspect the current chat before any retry; never blindly duplicate a submission.
-7. Poll in bounded `<=90s` windows until the final assistant turn is stable; read it fully (scoped slices if clipped, keep Markdown, code, links).
+7. Poll in bounded `<=90s` windows until the final assistant turn is stable; read it fully (scoped slices if clipped, keep Markdown, code, links). If two consecutive polls show no progress, treat it as a stall: capture the partial text, close the tab, and report it as incomplete.
 8. Return the full response; state only the model and effort observed in the UI; report fallbacks or incomplete retrieval, then close the tab.

@@ -12,7 +12,7 @@ Do not promise or infer lower cost, free usage, or quota outcomes from using web
 
 ## Bounded Recovery Rules
 
-- Strict retry budget: At most **1 retry per round per model** on empty/partial extraction, transient UI error, or timeout (`<=90s` poll cap; abort after 2 stagnant poll windows).
+- Strict retry budget: At most **1 retry per round per model**, shared by all the cases below, on empty/partial extraction, transient UI error, or timeout (`<=90s` poll cap; abort after 2 stagnant poll windows).
 - **Generic non-safety refusal** (e.g., transient `"I'm having a hard time..."` with no policy violation): Allow 1 neutral re-prompt preserving the exact packet and word cap (`<1,800` words).
 - Substantive safety/policy refusal: Stop immediately; do not re-word to bypass refusal.
 - No silent downgrade: If a peer remains unavailable after its single retry, halt with `BLOCKED_PARTIAL` and report observed evidence; never silently swap to a weaker model, local subagent, or same-family peer.
