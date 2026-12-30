@@ -1,6 +1,6 @@
 ---
 name: evaluate-with-rubric
-description: Prepare privacy-filtered evidence packets for read-only binary Pass/Fail rubric evaluation by an explicitly chosen external critic (Aside Web to conserve local tokens, or local CLI/subagent when tokens are ample) and validate the JSON report locally against boundary rules and unchanged targets. Use when evaluating a file or directory against a binary Pass/Fail rubric.
+description: Prepare privacy-filtered evidence packets for read-only binary Pass/Fail rubric evaluation by an explicitly chosen external critic (web model in the system default browser to conserve local tokens, or local CLI/subagent when tokens are ample) and validate the JSON report locally against boundary rules and unchanged targets. Use when evaluating a file or directory against a binary Pass/Fail rubric.
 ---
 
 # Rubric Evaluator (Packet Builder & Local Validator)
@@ -12,7 +12,7 @@ Prepare a bounded, privacy-filtered evaluation packet locally. Ask an independen
 - Do NOT use when: you only need an unstructured answer (use `ask-to-chatgpt` or `ask-to-gemini`), a multi-round adversarial debate (use `debate-models`), or SDLC risk-tier gating alone (pair this skill with `sdlc-stage-rubrics`).
 - Required before running:
   1. Run all applicable deterministic project checks first. If any required check fails, stop and fix it; never ask a critic model to override a failed deterministic check.
-  2. Declare the critic backend (`web-aside` via `ask-to-chatgpt`/`ask-to-gemini`, or `local-cli`/independent subagent); the implementer never self-certifies critical gates.
+  2. Declare the critic backend (`web-browser` via `ask-to-chatgpt`/`ask-to-gemini`, or `local-cli`/independent subagent); the implementer never self-certifies critical gates.
 
 ## Prerequisites
 

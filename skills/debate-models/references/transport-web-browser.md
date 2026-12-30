@@ -1,14 +1,14 @@
-# Transport Reference: Aside Web (`web-pair` / `hybrid-pair`)
+# Transport Reference: System Default Browser (`web-pair` / `hybrid-pair`)
 
 For Web peers, follow browser setup, model selection, Quill-safe input, and polling from [ask-to-chatgpt](../../ask-to-chatgpt/SKILL.md) and [ask-to-gemini](../../ask-to-gemini/SKILL.md); do not duplicate.
 
-Do not promise or infer lower cost, free usage, or quota outcomes from using Aside Web.
+Do not promise or infer lower cost, free usage, or quota outcomes from using web peers.
 
 ## Multi-Tab Debate Lifecycle
 
-1. Verify Aside CLI (`aside --help`), login state, and target models (`highest reasoning` for ChatGPT; `Chat` mode + `Neon` + `High` for Gemini) before sending Round 1.
-2. Keep one persistent `aside repl` session per run with separate page handles (`globalThis.chatgptPage`, `globalThis.geminiPage`) so Round 2/3 can reuse tabs or open clean turns without cross-contaminating prompts.
-3. Wrap cleanup in independent `try { ... } catch {}` blocks per tab (`closeTab(globalThis.chatgptPage)`, `closeTab(globalThis.geminiPage)`) so one closed tab never prevents closing the other.
+1. Confirm control of the system default browser as defined in the Browser section of those skills, then login state and target models (`highest reasoning` for ChatGPT; `Chat` mode + `Neon` + `High` for Gemini) before sending Round 1.
+2. Keep one separate tab per peer for the run so Round 2/3 can reuse it or open a clean turn without cross-contaminating prompts.
+3. Close each peer's tab independently at the end so one failed close never prevents closing the other. Leave the user's other tabs untouched.
 
 ## Bounded Recovery Rules
 

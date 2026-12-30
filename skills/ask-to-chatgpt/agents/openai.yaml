@@ -1,3 +1,3 @@
 interface:
   display_name: "Ask to ChatGPT"
-  short_description: "Query Web ChatGPT (highest reasoning) via Aside CLI to conserve local tokens"
+  short_description: "Query Web ChatGPT (highest reasoning) via the system default browser to conserve local tokens"
