@@ -181,6 +181,10 @@ class HarnessLifecycleTests(unittest.TestCase):
         elapsed = time.monotonic() - start
         self.assertEqual(proc.stdout.strip(), "{}")
         self.assertLess(elapsed, 1.5)
+        # The guard returns before touching sync state or spawning a worker.
+        sdir = harness.state_dir_for(self.home)
+        self.assertFalse((sdir / ".sync.lock").exists())
+        self.assertFalse((sdir / ".last_sync").exists())
 
     def test_hook_sync_lock_contention_skips_cleanly(self) -> None:
         sdir = harness.state_dir_for(self.home)
@@ -1426,8 +1430,10 @@ class HarnessLifecycleTests(unittest.TestCase):
         self.assertIn("PASS: doctor verified 3 hosts", proc.stdout)
 
     def test_eval_gates_workflow_covers_harness_and_metadata_paths(self) -> None:
-        # H9: eval-gates.yml pull_request paths must cover harness, install.sh, gitignore, agents, and manifests
+        # H9: eval-gates.yml push and pull_request paths must each cover harness, install.sh, gitignore, agents, and manifests
         wf_text = (REPO_ROOT / ".github" / "workflows" / "eval-gates.yml").read_text(encoding="utf-8")
+        triggers = wf_text.split("\njobs:", 1)[0]
+        push_paths, pr_paths = triggers.split("\n  pull_request:", 1)
         for required_path in (
             '".github/workflows/eval-gates.yml"',
             '".gitignore"',
@@ -1436,7 +1442,8 @@ class HarnessLifecycleTests(unittest.TestCase):
             '"skills/**/agents/**"',
             '"skills/**/MANIFEST.txt"',
         ):
-            self.assertIn(required_path, wf_text)
+            self.assertIn(required_path, push_paths)
+            self.assertIn(required_path, pr_paths)
 
 
 class HarnessHardeningTests(unittest.TestCase):
@@ -1550,8 +1557,14 @@ class HarnessHardeningTests(unittest.TestCase):
         self.assertIn("unreadable=1", err.getvalue())
 
     def test_doctor_expects_toolchain_role(self) -> None:
-        src = HARNESS_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('"TOOLCHAIN.md",', src)
+        harness.cmd_sync(self.home, skip_hooks=True, quiet=True)
+        toolchain = harness.host_specs(self.home)["codex"]["roles_dir"] / "TOOLCHAIN.md"
+        self.assertTrue(toolchain.is_file())
+        toolchain.unlink()
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
+        self.assertIn("TOOLCHAIN.md", err.getvalue())
 
     def test_restore_rejects_path_traversal(self) -> None:
         broot = harness.backup_root_for(self.home)
@@ -1912,7 +1925,7 @@ class HarnessHardeningTests(unittest.TestCase):
             )
             bench_lines = (harness.state_dir_for(self.home) / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
             last_bench = json.loads(bench_lines[-1])
-            self.assertFalse(last_bench["verdict_agreed"])
+            self.assertIs(last_bench["verdict_agreed"], False)
 
     def test_hook_budget_audit_logs_trace_and_env_example_exempt(self) -> None:
         # 4. hook-budget in audit mode logs PreInvocationAudit to traces.jsonl
