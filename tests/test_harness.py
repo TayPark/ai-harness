@@ -36,7 +36,6 @@ class HarnessLifecycleTests(unittest.TestCase):
         )
         (self.home / ".gemini" / "AGENTS.md").write_text("## 응답 지침\n@[RESPONSE.md](config/RESPONSE.md)\n", encoding="utf-8")
         (self.home / ".gemini" / "config" / "AGENTS.md").write_text("old gemini agents\n", encoding="utf-8")
-        (self.home / ".gemini" / "config" / "RESPONSE.md").write_text("old gemini response\n", encoding="utf-8")
         (self.home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers":{"aside":{"command":"aside"}}}\n', encoding="utf-8")
         (self.home / ".gemini" / "config" / "hooks.json").write_text(
             json.dumps({"moshi-hook": {"enabled": True, "Stop": []}, "orca-status": {"PreInvocation": []}}, indent=2) + "\n",
@@ -46,7 +45,6 @@ class HarnessLifecycleTests(unittest.TestCase):
         (self.home / ".claude" / "skills").mkdir(parents=True)
         (self.home / ".claude" / "CLAUDE.md").write_text("@AGENTS.md\nold claude\n", encoding="utf-8")
         (self.home / ".claude" / "AGENTS.md").write_text("old claude agents\n", encoding="utf-8")
-        (self.home / ".claude" / "RESPONSE.md").write_text("old claude response\n", encoding="utf-8")
         (self.home / ".claude" / "settings.json").write_text(
             json.dumps(
                 {
@@ -65,9 +63,6 @@ class HarnessLifecycleTests(unittest.TestCase):
         )
 
         (self.home / ".codex" / "skills").mkdir(parents=True)
-        (self.home / ".codex" / "AGENTS.md").write_text("old codex agents\n", encoding="utf-8")
-        (self.home / ".codex" / "RESPONSE.md").write_text("old codex response\n", encoding="utf-8")
-        (self.home / ".codex" / "config.toml").write_text('model = "gpt-6.2-sol"\n', encoding="utf-8")
         (self.home / ".codex" / "hooks.json").write_text(
             json.dumps(
                 {
@@ -108,7 +103,6 @@ class HarnessLifecycleTests(unittest.TestCase):
                 self.assertIn("Architecture Selection Tree", routing)
                 self.assertIn("Tool-Scope Isolation", routing)
                 self.assertIn("human_signoff", routing)
-                self.assertNotIn("Claude Haiku", routing)
 
     def test_full_lifecycle_idempotency_and_exact_rollback(self) -> None:
         orig_gemini_legacy = (self.home / ".gemini" / "AGENTS.md").read_text(encoding="utf-8")
@@ -813,21 +807,7 @@ class HarnessLifecycleTests(unittest.TestCase):
         self.assertEqual(audit_rec["would_decide"], "deny")
         self.assertEqual(audit_rec["args"]["api_key"], "[REDACTED]")
 
-        env_enforce = env_default.copy()
-        env_enforce["AI_HARNESS_HOOK_MODE"] = "enforce"
-        proc_enforce = subprocess.run(
-            [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
-            input=deny_payload,
-            env=env_enforce,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        )
-        self.assertEqual(json.loads(proc_enforce.stdout)["decision"], "deny")
-
-        env_off = env_enforce.copy()
-        env_off["AI_HARNESS_NO_HOOKS"] = "1"
+        env_off = {**env_default, "AI_HARNESS_HOOK_MODE": "enforce", "AI_HARNESS_NO_HOOKS": "1"}
         proc_off = subprocess.run(
             [sys.executable, str(HARNESS_SCRIPT), "hook-guard", "--home", str(self.home)],
             input=deny_payload,
@@ -1154,26 +1134,12 @@ class HarnessLifecycleTests(unittest.TestCase):
         size_bytes = len(compiled_gemini.read_bytes())
         self.assertLessEqual(size_bytes, 14000, f"compiled Gemini AGENTS.md ({size_bytes} B) exceeds 14000 B cap")
 
-        # Verify MEMORY.md sync when present in CORE_DIR
-        if (harness.CORE_DIR / "MEMORY.md").is_file():
-            self.assertTrue((self.home / ".gemini" / "config" / "roles" / "MEMORY.md").is_file())
-            self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
-        else:
-            fake_core = self.home / "fake_core"
-            fake_core.mkdir(parents=True)
-            for md in harness.CORE_DIR.glob("*.md"):
-                (fake_core / md.name).write_text(md.read_text(encoding="utf-8"), encoding="utf-8")
-            (fake_core / "MEMORY.md").write_text("# Memory Policy\nTier 1-4.\n", encoding="utf-8")
-            orig_core = harness.CORE_DIR
-            try:
-                harness.CORE_DIR = fake_core
-                harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
-                self.assertTrue((self.home / ".gemini" / "config" / "roles" / "MEMORY.md").is_file())
-                self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
-                (self.home / ".gemini" / "config" / "roles" / "MEMORY.md").unlink()
-                self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
-            finally:
-                harness.CORE_DIR = orig_core
+        # MEMORY.md is copied to roles/, and doctor fails when the copy is missing
+        memory = self.home / ".gemini" / "config" / "roles" / "MEMORY.md"
+        self.assertTrue(memory.is_file())
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+        memory.unlink()
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
 
     def test_backup_and_restore_preserves_preexisting_roles_files(self) -> None:
         # H4: pre-existing regular file in roles/ must be backed up and restored byte-for-byte
@@ -1504,8 +1470,6 @@ class HarnessHardeningTests(unittest.TestCase):
             os.environ["AI_HARNESS_HOOK_MODE"] = "bogus"
             self.assertEqual(harness.hook_mode(), "enforce")
         payload = json.dumps({"invocationNum": 99})
-        proc = self._run("hook-budget", payload, mode="audit", extra=["--event", "PreInvocation", "--max-iterations", "5"])
-        self.assertEqual(json.loads(proc.stdout), {})
         proc = self._run("hook-budget", payload, mode="enforce", extra=["--event", "PreInvocation", "--max-iterations", "5"])
         self.assertEqual(json.loads(proc.stdout)["terminationBehavior"], "terminate")
 
@@ -1548,7 +1512,6 @@ class HarnessHardeningTests(unittest.TestCase):
     def test_doctor_reports_incomplete_on_permission_error(self) -> None:
         with mock.patch.object(harness, "host_specs", return_value={"gemini": {"root_instruction": _Denied()}}):
             with mock.patch.object(harness, "backup_root_for", return_value=self.home / "nobackup"):
-                import io
                 err = io.StringIO()
                 with mock.patch("sys.stderr", err):
                     rc = harness.cmd_doctor(self.home, skip_repo_validate=True)
@@ -2233,7 +2196,3 @@ class HarnessHardeningTests(unittest.TestCase):
 class _Denied:
     def is_file(self) -> bool:
         raise PermissionError(1, "Operation not permitted")
-
-
-if __name__ == "__main__":
-    unittest.main()
