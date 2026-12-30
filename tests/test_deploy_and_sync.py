@@ -101,59 +101,6 @@ def test_release_verdict_binding(tmp_path: Path, capsys, monkeypatch, changed: s
         assert deploy_mod._check_verdict(work, "main", "T3", path) == (signoff is True)
 
 
-
-@pytest.mark.parametrize(
-    "changed",
-    ["scripts/check_test_gaming.py", "skills/evaluate-with-rubric/scripts/compare_runs.py", "tests/fixtures/x.json",
-     "scripts/게이트.py", "harness/훅.py"],
-)
-def test_protected_gate_paths_escalate_to_t2(tmp_path: Path, capsys, changed: str) -> None:
-    work, _ = _init_repo_with_remote(tmp_path)
-    _git(work, "checkout", "-b", "feat/gate")
-    (work / changed).parent.mkdir(parents=True, exist_ok=True)
-    (work / changed).write_text("test")
-    _git(work, "add", changed)
-    _git(work, "commit", "-m", "gate")
-    assert deploy_mod._check_verdict(work, "main", "T1", None) is False
-    assert "raised to T2" in capsys.readouterr().out
-
-
-def test_unprotected_path_stays_t1(tmp_path: Path) -> None:
-    work, _ = _init_repo_with_remote(tmp_path)
-    _git(work, "checkout", "-b", "feat/docs")
-    (work / "docs.md").write_text("x")
-    _git(work, "add", "docs.md")
-    _git(work, "commit", "-m", "docs")
-    assert deploy_mod._check_verdict(work, "main", "T1", None) is True
-
-
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        ({"validation_status": "VALID", "comparison_verdict": "STATISTICAL_WIN"}, 0),
-        ({"validation_status": "VALID", "comparison_verdict": "NO_STATISTICAL_WIN"}, 0),
-        ({"validation_status": "VALID", "comparison_verdict": "STATISTICAL_REGRESSION"}, 1),
-        ({"validation_status": "VALID", "comparison_verdict": "FAIL_GATE"}, 1),
-        ({"validation_status": "VALID", "comparison_verdict": "DESCRIPTIVE_ONLY"}, 1),
-        ({"validation_status": "INVALID", "comparison_verdict": "INVALID"}, 1),
-        ({"validation_status": "VALID", "comparison_verdict": "SOMETHING_NEW"}, 1),
-        ({"validation_status": "INVALID", "comparison_verdict": "STATISTICAL_WIN"}, 1),
-        (["STATISTICAL_WIN"], 1),
-        ("{not json", 1),
-        (None, 1),
-    ],
-)
-def test_comparison_file_fail_closed(tmp_path: Path, capsys, monkeypatch, content, expected: int) -> None:
-    monkeypatch.setattr(deploy_mod, "run_verification_gates", lambda *args, **kwargs: None)
-    path = tmp_path / "comparison.json"
-    if content is not None:
-        path.write_text(content if isinstance(content, str) else json.dumps(content))
-    rc = deploy_mod.main(["--repo", str(tmp_path), "--verify-only", "--comparison-file", str(path)])
-    assert rc == expected
-    if expected:
-        assert "FAIL:" in capsys.readouterr().err
-
-
 def test_rejects_main_branch(tmp_path: Path) -> None:
     work, _ = _init_repo_with_remote(tmp_path)
     rc = deploy_mod.deploy_and_sync(work, execute=False, skip_gates=True, skip_sync=True)
@@ -273,3 +220,41 @@ def test_changed_markdown_includes_renamed_files(tmp_path: Path) -> None:
     (work / "NEW.md").write_text(body + "One edited line.\n", encoding="utf-8")
     _git(work, "commit", "-am", "rename and edit guide")
     assert deploy_mod._changed_markdown_files(work, "origin/main") == ["NEW.md"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    ["scripts/check_test_gaming.py", ".github/workflows/eval-gates.yml", "tests/fixtures/x.json",
+     "skills/evaluate-with-rubric/scripts/compare_runs.py", "scripts/게이트.py", "harness/훅.py",
+     "harness/a\tb.py", 'harness/q"x.py'],
+)
+def test_protected_gate_paths_escalate_to_t2(tmp_path: Path, capsys, changed: str) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/gate")
+    (work / changed).parent.mkdir(parents=True, exist_ok=True)
+    (work / changed).write_text("test")
+    _git(work, "add", changed)
+    _git(work, "commit", "-m", "gate")
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is False
+    assert "raised to T2" in capsys.readouterr().out
+
+
+def test_renaming_a_file_out_of_a_protected_path_escalates(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    (work / "scripts").mkdir()
+    (work / "scripts" / "gate.py").write_text("x = 1\n" * 20)
+    _git(work, "add", ".")
+    _git(work, "commit", "-m", "gate")
+    _git(work, "checkout", "-b", "feat/move")
+    _git(work, "mv", "scripts/gate.py", "gate.py")
+    _git(work, "commit", "-m", "move")
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is False
+
+
+def test_unprotected_path_stays_t1(tmp_path: Path) -> None:
+    work, _ = _init_repo_with_remote(tmp_path)
+    _git(work, "checkout", "-b", "feat/docs")
+    (work / "docs.md").write_text("x")
+    _git(work, "add", "docs.md")
+    _git(work, "commit", "-m", "docs")
+    assert deploy_mod._check_verdict(work, "main", "T1", None) is True

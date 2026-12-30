@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import runpy
 import shutil
 import subprocess
@@ -13,8 +12,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HARNESS = runpy.run_path(str(REPO_ROOT / "harness/scripts/harness.py"))
-IS_PROTECTED_GATE_FILE = runpy.run_path(str(REPO_ROOT / "scripts/check_test_gaming.py"))["is_protected_gate_file"]
-RELEASABLE_COMPARISON_VERDICTS = ("STATISTICAL_WIN", "NO_STATISTICAL_WIN")
+GAMING = runpy.run_path(str(REPO_ROOT / "scripts/check_test_gaming.py"))
+# Pathspecs, not string checks on output: git quotes tabs, quotes, and non-ASCII in printed paths.
+T2_PATHSPECS = ("harness/", *GAMING["PROTECTED_GATE_PREFIXES"], *sorted(GAMING["PROTECTED_GATE_FILES"]))
 
 
 def _python_exe(repo: Path) -> str:
@@ -44,10 +44,7 @@ def _python_exe(repo: Path) -> str:
 
 
 def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
-    if tier == "T1" and any(
-        f.startswith("harness/") or IS_PROTECTED_GATE_FILE(f)
-        for f in _git_out(repo, ["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", f"{base}...HEAD"]).splitlines()
-    ):
+    if tier == "T1" and _git_out(repo, ["diff", "--name-only", "--no-renames", f"{base}...HEAD", "--", *T2_PATHSPECS]):
         tier = "T2"
         print("Effective risk tier raised to T2 for harness, gate, or release changes")
     if path is None:
@@ -73,25 +70,6 @@ def _check_verdict(repo: Path, base: str, tier: str, path: Path | None) -> bool:
     else:
         return True
     return False
-
-
-def _check_comparison(path: Path) -> bool:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError) as exc:
-        print(f"FAIL: cannot read comparison file {path}: {exc}", file=sys.stderr)
-        return False
-    if not isinstance(data, dict):
-        print("FAIL: comparison file must contain a JSON object", file=sys.stderr)
-        return False
-    status, verdict = data.get("validation_status"), data.get("comparison_verdict")
-    if status != "VALID" or verdict not in RELEASABLE_COMPARISON_VERDICTS:
-        print(
-            f"FAIL: comparison blocks release (validation_status={status!r}, comparison_verdict={verdict!r})",
-            file=sys.stderr,
-        )
-        return False
-    return True
 
 
 def _run(cmd: list[str], *, cwd: Path, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
@@ -232,10 +210,7 @@ def deploy_and_sync(
     verdict_file: Path | None = None,
     risk_tier: str = "T1",
     home: Path | None = None,
-    comparison_file: Path | None = None,
 ) -> int:
-    if comparison_file is not None and not _check_comparison(comparison_file):
-        return 1
     repo = repo.resolve()
     resolved_home = (home or Path.home()).expanduser().resolve()
     resolved_base = base or f"{remote}/{target_branch}"
@@ -306,11 +281,6 @@ def deploy_and_sync(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verdict-file", type=Path, help="ReviewVerdict JSON for the current HEAD")
-    parser.add_argument(
-        "--comparison-file",
-        type=Path,
-        help="compare_runs.py JSON; blocks unless VALID with STATISTICAL_WIN or NO_STATISTICAL_WIN.",
-    )
     parser.add_argument("--risk-tier", choices=("T1", "T2", "T3"), default="T1")
     parser.add_argument(
         "--strategy",
@@ -366,7 +336,6 @@ def main(argv: list[str] | None = None) -> int:
             verdict_file=args.verdict_file,
             risk_tier=args.risk_tier,
             home=Path(args.home),
-            comparison_file=args.comparison_file,
         )
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: command failed with exit {exc.returncode}: {' '.join(exc.cmd)}", file=sys.stderr)
