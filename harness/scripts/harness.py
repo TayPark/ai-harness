@@ -1177,6 +1177,208 @@ SECRET_VALUE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"((?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY)\s*=\s*)[^\s\"'&;]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----"), "[REDACTED]"),
 )
+PERSONAL_PATH_RE = re.compile(r"(?:/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|[A-Za-z]:\\Users\\[^\\\s]+)")
+MEMORY_REQUIRED_FIELDS = ("provenance", "refs", "confidence", "last_confirmed_at", "ttl_days")
+MEMORY_INDEX_MAX_BYTES = 2048
+_MEMORY_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_MEMORY_REF_SUFFIX_RE = re.compile(r"(?:#.*|:\d+(?:-\d+)?)$")
+
+
+def _strip_yaml_scalar(raw: str) -> str:
+    val = raw.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        return val[1:-1].strip()
+    return val
+
+
+def _parse_frontmatter(text: str) -> tuple[dict[str, Any] | None, str | None]:
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None, "missing opening YAML frontmatter delimiter '---'"
+    end_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return None, "missing closing YAML frontmatter delimiter '---'"
+
+    data: dict[str, Any] = {}
+    current_list_key: str | None = None
+    for lineno, raw_line in enumerate(lines[1:end_idx], start=2):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if raw_line.lstrip().startswith("- ") and current_list_key is not None:
+            item = _strip_yaml_scalar(raw_line.lstrip()[2:])
+            data[current_list_key].append(item)
+            continue
+        if ":" not in raw_line:
+            return None, f"invalid frontmatter line {lineno}: {raw_line!r}"
+        key, rest = raw_line.split(":", 1)
+        key = key.strip()
+        if not key:
+            return None, f"empty frontmatter key at line {lineno}"
+        rest_s = rest.strip()
+        current_list_key = None
+        if not rest_s:
+            data[key] = []
+            current_list_key = key
+        elif rest_s.startswith("[") and rest_s.endswith("]"):
+            inner = rest_s[1:-1].strip()
+            data[key] = [_strip_yaml_scalar(p) for p in inner.split(",") if _strip_yaml_scalar(p)] if inner else []
+        else:
+            data[key] = _strip_yaml_scalar(rest_s)
+    return data, None
+
+
+def _check_memory_text_hygiene(rel_posix: str, text: str, errors: list[str]) -> None:
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if "pragma: allowlist secret" in line:
+            continue
+        if PERSONAL_PATH_RE.search(line):
+            errors.append(f"{rel_posix}:{lineno}: personal absolute path found")
+        if SECRET_TEXT_RE.search(line) or any(pat.search(line) for pat, _ in SECRET_VALUE_PATTERNS):
+            errors.append(f"{rel_posix}:{lineno}: potential secret found")
+
+
+def _read_contained_utf8(path: Path, root: Path, rel_posix: str, errors: list[str]) -> str | None:
+    if path.is_symlink() and not path.resolve().is_relative_to(root):
+        errors.append(f"{rel_posix}: symlink escapes repository root")
+        return None
+    if not path.resolve().is_relative_to(root):
+        errors.append(f"{rel_posix}: path escapes repository root")
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        errors.append(f"{rel_posix}: unreadable UTF-8 file ({exc})")
+        return None
+
+
+def verify_memory(
+    repo_root: Path,
+    *,
+    today: datetime.date | None = None,
+    strict_ttl: bool = False,
+    check_handoffs: bool = True,
+) -> tuple[bool, list[str], list[str], dict[str, Any]]:
+    root = repo_root.resolve()
+    check_date = today or datetime.date.today()
+    errors: list[str] = []
+    warnings: list[str] = []
+    stale_files: list[str] = []
+    memory_files = 0
+    handoff_files = 0
+
+    memory_dir = root / ".ai-harness" / "memory"
+    if memory_dir.is_dir():
+        index_file = memory_dir / "INDEX.md"
+        if index_file.exists() or index_file.is_symlink():
+            rel_idx = index_file.relative_to(root).as_posix()
+            idx_text = _read_contained_utf8(index_file, root, rel_idx, errors)
+            if idx_text is not None:
+                size_b = len(index_file.read_bytes())
+                if size_b > MEMORY_INDEX_MAX_BYTES:
+                    errors.append(f"{rel_idx}: size {size_b} bytes exceeds {MEMORY_INDEX_MAX_BYTES} byte limit")
+                _check_memory_text_hygiene(rel_idx, idx_text, errors)
+
+        has_git = (root / ".git").exists()
+        for md in sorted(memory_dir.rglob("*.md")):
+            if md.name == "INDEX.md":
+                continue
+            memory_files += 1
+            rel_posix = md.relative_to(root).as_posix()
+            text = _read_contained_utf8(md, root, rel_posix, errors)
+            if text is None:
+                continue
+            _check_memory_text_hygiene(rel_posix, text, errors)
+            fm, fm_err = _parse_frontmatter(text)
+            if fm is None:
+                errors.append(f"{rel_posix}: {fm_err}")
+                continue
+
+            for field in MEMORY_REQUIRED_FIELDS:
+                if field not in fm:
+                    errors.append(f"{rel_posix}: missing required frontmatter field '{field}'")
+
+            if "provenance" in fm and (not isinstance(fm["provenance"], str) or not fm["provenance"].strip()):
+                errors.append(f"{rel_posix}: 'provenance' must be a non-empty string")
+            if "confidence" in fm and not str(fm["confidence"]).strip():
+                errors.append(f"{rel_posix}: 'confidence' must be non-empty")
+
+            confirmed_date: datetime.date | None = None
+            if "last_confirmed_at" in fm:
+                try:
+                    confirmed_date = datetime.date.fromisoformat(str(fm["last_confirmed_at"]).strip())
+                except ValueError:
+                    errors.append(f"{rel_posix}: invalid ISO date for 'last_confirmed_at': {fm['last_confirmed_at']!r}")
+
+            ttl_int: int | None = None
+            if "ttl_days" in fm:
+                try:
+                    ttl_int = int(str(fm["ttl_days"]).strip())
+                    if ttl_int <= 0:
+                        raise ValueError("non-positive")
+                except ValueError:
+                    errors.append(f"{rel_posix}: 'ttl_days' must be a positive integer: {fm['ttl_days']!r}")
+                    ttl_int = None
+
+            if confirmed_date is not None and ttl_int is not None:
+                if check_date > confirmed_date + datetime.timedelta(days=ttl_int):
+                    stale_files.append(rel_posix)
+                    msg = f"{rel_posix}: stale memory (last_confirmed_at={confirmed_date.isoformat()}, ttl_days={ttl_int})"
+                    if strict_ttl:
+                        errors.append(msg)
+                    else:
+                        warnings.append(msg)
+
+            if "refs" in fm:
+                raw_refs = fm["refs"]
+                if isinstance(raw_refs, str):
+                    refs_list = [raw_refs] if raw_refs.strip() else []
+                elif isinstance(raw_refs, list):
+                    refs_list = [str(r).strip() for r in raw_refs if str(r).strip()]
+                else:
+                    refs_list = []
+                if not refs_list:
+                    errors.append(f"{rel_posix}: 'refs' must be a non-empty list")
+                for raw_ref in refs_list:
+                    ref_target = _MEMORY_REF_SUFFIX_RE.sub("", raw_ref).strip()
+                    if not ref_target or ".." in Path(ref_target).parts or ref_target.startswith("/") or PERSONAL_PATH_RE.search(ref_target):
+                        errors.append(f"{rel_posix}: invalid or non-portable ref {raw_ref!r}")
+                        continue
+                    if _MEMORY_COMMIT_RE.fullmatch(ref_target):
+                        if has_git:
+                            res = subprocess.run(
+                                ["git", "-C", str(root), "cat-file", "-e", f"{ref_target}^{{commit}}"],
+                                capture_output=True,
+                                text=True,
+                                check=False,
+                            )
+                            if res.returncode != 0:
+                                errors.append(f"{rel_posix}: broken commit ref {raw_ref!r}")
+                    else:
+                        cand = (root / ref_target).resolve()
+                        if not cand.is_relative_to(root) or not cand.exists():
+                            errors.append(f"{rel_posix}: broken path ref {raw_ref!r}")
+
+    if check_handoffs:
+        handoffs_dir = root / ".ai-harness" / "handoffs"
+        if handoffs_dir.is_dir():
+            for md in sorted(handoffs_dir.rglob("*.md")):
+                handoff_files += 1
+                rel_posix = md.relative_to(root).as_posix()
+                text = _read_contained_utf8(md, root, rel_posix, errors)
+                if text is not None:
+                    _check_memory_text_hygiene(rel_posix, text, errors)
+
+    summary = {
+        "memory_files": memory_files,
+        "handoff_files": handoff_files,
+        "stale_files": stale_files,
+    }
+    return len(errors) == 0, errors, warnings, summary
 
 
 def _is_secret_path(path: Path) -> bool:
@@ -2507,7 +2709,7 @@ def append_benchmark(home: Path, record: dict[str, Any]) -> Path:
     return bfile
 
 
-def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool = False) -> int:
+def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool = False, repo: Path | None = None) -> int:
     errors: list[str] = []
     unreadable: list[str] = []
     specs = host_specs(home)
@@ -2671,6 +2873,14 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
         if not ok:
             errors.append(f"[repo] validate_public_package.py failed: {out}")
 
+    mem_target: Path | None = repo.resolve() if repo is not None else (REPO_ROOT if (not skip_repo_validate and (REPO_ROOT / ".ai-harness").is_dir()) else None)
+    if mem_target is not None:
+        _, mem_errs, mem_warns, _ = verify_memory(mem_target)
+        for warn in mem_warns:
+            print(f"[warn] [memory] {warn}", file=sys.stderr)
+        for err in mem_errs:
+            errors.append(f"[memory] {err}")
+
     if unreadable:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
@@ -2723,6 +2933,12 @@ def main(argv: list[str] | None = None) -> int:
     add_home(p_doctor)
     p_doctor.add_argument("--skip-repo-validate", action="store_true")
     p_doctor.add_argument("--check-runtime", action="store_true", help="Check host settings for banned model overrides")
+    p_doctor.add_argument("--repo", default=None, help="Optional repository path to run memory/handoff hygiene checks")
+
+    p_memory_verify = sub.add_parser("memory-verify", help="Verify .ai-harness/memory and .ai-harness/handoffs hygiene")
+    p_memory_verify.add_argument("--repo", default=".", help="Target repository directory (default: cwd)")
+    p_memory_verify.add_argument("--strict-ttl", action="store_true", help="Treat expired ttl_days entries as errors")
+    p_memory_verify.add_argument("--json", dest="emit_json", action="store_true", help="Emit JSON output")
 
     p_validate = sub.add_parser("validate-packet", help="Validate a CONTRACTS.md JSON envelope and artifact hashes")
     p_validate.add_argument("packet_file", help="Path to JSON envelope file")
@@ -2826,7 +3042,27 @@ def main(argv: list[str] | None = None) -> int:
         cmd_sync(home, skip_hooks=args.skip_hooks, quiet=args.quiet)
         return 0
     if args.command == "doctor":
-        return cmd_doctor(home, skip_repo_validate=args.skip_repo_validate, check_runtime=args.check_runtime)
+        return cmd_doctor(
+            home,
+            skip_repo_validate=args.skip_repo_validate,
+            check_runtime=args.check_runtime,
+            repo=Path(args.repo) if args.repo else None,
+        )
+    if args.command == "memory-verify":
+        ok, errs, warns, summary = verify_memory(Path(args.repo), strict_ttl=args.strict_ttl)
+        if args.emit_json:
+            print(json.dumps({"ok": ok, "errors": errs, "warnings": warns, "summary": summary}, ensure_ascii=False))
+        else:
+            for warn in warns:
+                print(f"[warn] {warn}", file=sys.stderr)
+            for err in errs:
+                print(f"FAIL: {err}", file=sys.stderr)
+            if ok:
+                print(
+                    f"PASS: verified {summary['memory_files']} memory file(s) and "
+                    f"{summary['handoff_files']} handoff file(s)"
+                )
+        return 0 if ok else 1
     if args.command == "freeze-prefix":
         try:
             res = freeze_prefix(

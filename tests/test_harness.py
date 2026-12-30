@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import fcntl
 import io
 import json
@@ -12,6 +13,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -2215,6 +2217,147 @@ class HarnessHardeningTests(unittest.TestCase):
         for bad_cmd in ("cat .env", r"cat \.env"):
             res_bad = harness.evaluate_pre_tool_use({"toolCall": {"name": "run_command", "args": {"command": bad_cmd}}})
             self.assertEqual(res_bad["decision"], "deny", bad_cmd)
+
+
+class MemoryVerifyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "app.py").write_text("def main():\n    return 1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "config", "user.email", "test@example.com"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "config", "user.name", "Test"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "add", "src/app.py"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "commit", "-q", "-m", "init"], check=True)
+        self.head_sha = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "--short", "HEAD"], text=True).strip()
+        self.mem_dir = self.repo / ".ai-harness" / "memory"
+        self.mem_dir.mkdir(parents=True)
+        self.handoff_dir = self.repo / ".ai-harness" / "handoffs"
+        self.handoff_dir.mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_valid_memory_and_handoff_pass(self) -> None:
+        (self.mem_dir / "INDEX.md").write_text("- [arch](arch.md): architecture notes\n", encoding="utf-8")
+        (self.mem_dir / "arch.md").write_text(
+            "---\n"
+            "provenance: session-review\n"
+            "refs:\n"
+            "  - src/app.py:1-2\n"
+            f"  - {self.head_sha}\n"
+            "confidence: high\n"
+            "last_confirmed_at: 2026-12-20\n"
+            "ttl_days: 30\n"
+            "---\n"
+            "# Architecture\n"
+            "Keep entrypoints thin.\n",
+            encoding="utf-8",
+        )
+        (self.handoff_dir / "feature.md").write_text("# Handoff\nNext: run tests.\n", encoding="utf-8")
+        ok, errs, warns, summary = harness.verify_memory(self.repo, today=datetime.date(2026, 12, 30))
+        self.assertTrue(ok, errs)
+        self.assertEqual(errs, [])
+        self.assertEqual(warns, [])
+        self.assertEqual(summary["memory_files"], 1)
+        self.assertEqual(summary["handoff_files"], 1)
+
+    def test_broken_ref_and_missing_field_fail(self) -> None:
+        (self.mem_dir / "bad.md").write_text(
+            "---\n"
+            "provenance: audit\n"
+            "refs: [src/missing.py, deadbeef1234]\n"
+            "last_confirmed_at: 2026-12-20\n"
+            "ttl_days: 30\n"
+            "---\n"
+            "Broken.\n",
+            encoding="utf-8",
+        )
+        ok, errs, _, _ = harness.verify_memory(self.repo, today=datetime.date(2026, 12, 30))
+        self.assertFalse(ok)
+        joined = "\n".join(errs)
+        self.assertIn("missing required frontmatter field 'confidence'", joined)
+        self.assertIn("broken path ref 'src/missing.py'", joined)
+        self.assertIn("broken commit ref 'deadbeef1234'", joined)
+
+    def test_expired_ttl_warns_by_default_and_fails_strict(self) -> None:
+        (self.mem_dir / "stale.md").write_text(
+            "---\n"
+            "provenance: audit\n"
+            "refs: [src/app.py]\n"
+            "confidence: medium\n"
+            "last_confirmed_at: 2026-01-01\n"
+            "ttl_days: 10\n"
+            "---\n"
+            "Old note.\n",
+            encoding="utf-8",
+        )
+        ok_warn, errs_warn, warns, summary = harness.verify_memory(self.repo, today=datetime.date(2026, 12, 30))
+        self.assertTrue(ok_warn, errs_warn)
+        self.assertEqual(len(warns), 1)
+        self.assertEqual(summary["stale_files"], [".ai-harness/memory/stale.md"])
+
+        ok_strict, errs_strict, _, _ = harness.verify_memory(
+            self.repo, today=datetime.date(2026, 12, 30), strict_ttl=True
+        )
+        self.assertFalse(ok_strict)
+        self.assertIn("stale memory", "\n".join(errs_strict))
+
+    def test_index_size_cap_personal_path_and_secret_fail(self) -> None:
+        (self.mem_dir / "INDEX.md").write_text("x" * 2049, encoding="utf-8")
+        personal_path = "/" + "Users" + "/alice/workspace/repo"
+        fake_token = "ghp_" + "a" * 36
+        (self.handoff_dir / "leak.md").write_text(
+            f"Path: {personal_path}\nToken: {fake_token}\n",
+            encoding="utf-8",
+        )
+        ok, errs, _, _ = harness.verify_memory(self.repo, today=datetime.date(2026, 12, 30))
+        self.assertFalse(ok)
+        joined = "\n".join(errs)
+        self.assertIn("exceeds 2048 byte limit", joined)
+        self.assertIn("personal absolute path found", joined)
+        self.assertIn("potential secret found", joined)
+
+    def test_memory_verify_cli_and_doctor_integration(self) -> None:
+        (self.mem_dir / "good.md").write_text(
+            "---\n"
+            "provenance: session\n"
+            "refs: [src/app.py]\n"
+            "confidence: high\n"
+            f"last_confirmed_at: {datetime.date.today().isoformat()}\n"
+            "ttl_days: 30\n"
+            "---\n"
+            "OK.\n",
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = harness.main(["memory-verify", "--repo", str(self.repo), "--json"])
+        self.assertEqual(rc, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertTrue(payload["ok"])
+
+        home = self.root / "home"
+        home.mkdir()
+        harness.cmd_sync(home, skip_hooks=False, quiet=True)
+        self.assertEqual(harness.cmd_doctor(home, skip_repo_validate=True, repo=self.repo), 0)
+
+        (self.mem_dir / "good.md").write_text(
+            "---\n"
+            "provenance: session\n"
+            "refs: [src/nope.py]\n"
+            "confidence: high\n"
+            f"last_confirmed_at: {datetime.date.today().isoformat()}\n"
+            "ttl_days: 30\n"
+            "---\n"
+            "Broken.\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(harness.main(["memory-verify", "--repo", str(self.repo)]), 1)
+        self.assertEqual(harness.cmd_doctor(home, skip_repo_validate=True, repo=self.repo), 1)
 
 
 class _Denied:
