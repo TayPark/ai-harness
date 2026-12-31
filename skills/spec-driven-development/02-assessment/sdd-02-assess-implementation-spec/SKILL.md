@@ -1,6 +1,6 @@
 ---
 name: sdd-02-assess-implementation-spec
-description: Assess software implementation specifications for evidence-backed readiness, component contracts, autonomous-agent execution, and traceable refinement or version comparison. Use when a specification needs a readiness check before execution.
+description: Use when checking implementation spec or plan readiness before execution, refining it, or comparing versions.
 ---
 # Implementation Spec Assessor
 

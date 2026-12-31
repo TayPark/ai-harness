@@ -1,6 +1,6 @@
 ---
 name: sdd-06-operate-and-handover
-description: Run post-launch operational stabilization, 5 Whys incident closure, and structured internal team or external client handover after Release Readiness PASS and deployment. Use when closing a production observation window, transferring ownership to on-call or client teams, or formalizing roll-off sign-off.
+description: Use when assessing stabilization, closing the production observation window, or handing over ownership after deployment.
 ---
 
 # Post-Launch Operation & Handover

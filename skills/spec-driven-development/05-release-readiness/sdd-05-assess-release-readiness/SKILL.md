@@ -1,6 +1,6 @@
 ---
 name: sdd-05-assess-release-readiness
-description: Assess a pre-publication release using evidence for SLO disposition, security, rollback, and operations. Use when a release needs a readiness decision before publication.
+description: Use when assessing release readiness before publication based on verification, security, rollback, and operations evidence.
 ---
 # Release Readiness Assessor
 

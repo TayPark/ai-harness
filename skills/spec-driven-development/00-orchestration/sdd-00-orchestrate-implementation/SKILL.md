@@ -1,6 +1,6 @@
 ---
 name: sdd-00-orchestrate-implementation
-description: Coordinate repository planning, specification assessment, user approval, implementation, verification, and safe handoff. Use when a multi-phase implementation needs end-to-end coordination.
+description: Use when coordinating multi-phase repository work end to end, from planning and approval through verification and handoff.
 ---
 # Implementation Workflow Orchestrator
 

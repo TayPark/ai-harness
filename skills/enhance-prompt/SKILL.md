@@ -1,6 +1,6 @@
 ---
 name: enhance-prompt
-description: Rewrite a rough software-engineering request into a repository-grounded prompt matched to its SDLC stage, without inventing requirements. Use when the user asks to enhance, improve, or rewrite a prompt for a coding agent, or invokes this skill on a draft request. Not for eliciting a full requirements brief or grading a specification.
+description: Use when rewriting a coding-agent prompt for an established task. Preserve requirements and ground the prompt in the repo.
 ---
 
 # Enhance Prompt

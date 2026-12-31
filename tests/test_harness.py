@@ -95,7 +95,6 @@ class HarnessLifecycleTests(unittest.TestCase):
                 self.assertNotIn("{{", root)
                 for invariant in (
                     "T2/T3",
-                    "AI_HARNESS_RO_OVERRIDE",
                     str(spec["roles_dir"] / "ROUTING.md"),
                     str(spec["roles_dir"] / "CONTRACTS.md"),
                     "# 응답 형식",
@@ -107,6 +106,8 @@ class HarnessLifecycleTests(unittest.TestCase):
                 routing = (spec["roles_dir"] / "ROUTING.md").read_text(encoding="utf-8")
                 self.assertIn("Architecture Selection Tree", routing)
                 self.assertIn("Tool-Scope Isolation", routing)
+                self.assertIn("AI_HARNESS_RO_OVERRIDE", routing)
+                self.assertNotIn("AI_HARNESS_RO_OVERRIDE", root)
                 self.assertIn("human_signoff", routing)
 
     def test_full_lifecycle_idempotency_and_exact_rollback(self) -> None:

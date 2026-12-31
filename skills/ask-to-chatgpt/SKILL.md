@@ -1,6 +1,6 @@
 ---
 name: ask-to-chatgpt
-description: Submit a user-provided question to Web ChatGPT (chatgpt.com) through the system default browser using the highest available reasoning setting and return the full response. Use when querying Web ChatGPT directly to conserve local CLI/API tokens.
+description: Use when sending a question directly to Web ChatGPT and returning its full response.
 ---
 
 # Ask to ChatGPT (Web)

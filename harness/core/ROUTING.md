@@ -34,3 +34,8 @@ Start with the current model; delegate only when the host supports it and the ta
 ## Tool-Scope Isolation
 
 - Isolate read-only exploration and review agents from write-capable execution agents.
+
+### 읽기 전용 예외
+
+- 로그인 필수 페이지나 `POST` 조회 API처럼 쓰기 차단이 어려우면 클릭·입력·제출을 막거나 사람 확인(`force_ask`) 후 실행함.
+- 읽기 전용 자격 증명을 발급받을 수 없어 전체 권한 계정으로 조회하는 등 불가피한 경우, `.ai-harness/read-only-policy.json` 또는 `AI_HARNESS_RO_OVERRIDE`에 사유·허용 범위·만료일을 지정함. 예외 적용 중에도 `DELETE`, `UPDATE`, `DROP` 같은 파괴적 쓰기는 차단함.

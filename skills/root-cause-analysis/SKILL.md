@@ -1,6 +1,6 @@
 ---
 name: root-cause-analysis
-description: Evidence-bound 5 Whys separating symptoms from verifiable root causes across SDLC stages. Use when a request masks an unverified bottleneck, a defect or test failure recurs, a design trade-off is contested, or an incident needs postmortem closure.
+description: Use when tracing a recurring defect, unverified bottleneck, disputed trade-off, or incident with evidence-bound 5 Whys.
 ---
 
 # Root Cause Analysis (Evidence-Bound 5 Whys)

@@ -1,6 +1,6 @@
 ---
 name: sdd-04-verify-implementation-independently
-description: Independently verify implementation results against an approved plan, acceptance criteria, and execution evidence. Use when implementation results need verification by someone other than the author.
+description: Use when an independent reviewer must verify implemented changes against the approved plan and evidence.
 ---
 # Independent Workflow Verifier
 
