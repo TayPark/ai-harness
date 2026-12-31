@@ -1,6 +1,6 @@
 ---
 name: interview-for-requirements
-description: Elicit, visualize, and structure software requirements through a focused, dependency-ordered interview before planning. Use when goals, user flows, constraints, acceptance criteria, or hidden system context are unclear; not for tutoring or when clear requirements already exist.
+description: Use when unclear software goals, flows, constraints, or acceptance criteria need a requirements interview before planning.
 ---
 
 # Requirements Interview

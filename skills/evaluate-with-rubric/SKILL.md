@@ -1,6 +1,6 @@
 ---
 name: evaluate-with-rubric
-description: Prepare privacy-filtered evidence packets for read-only binary Pass/Fail rubric evaluation by an explicitly chosen external critic (web model in the system default browser to conserve local tokens, or local CLI/subagent when tokens are ample) and validate the JSON report locally against boundary rules and unchanged targets. Use when evaluating a file or directory against a binary Pass/Fail rubric.
+description: Use when an external critic must assess a file or directory against a binary rubric using a privacy-filtered packet and locally validated report.
 ---
 
 # Rubric Evaluator (Packet Builder & Local Validator)

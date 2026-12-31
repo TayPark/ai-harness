@@ -1,6 +1,6 @@
 ---
 name: sdlc-stage-rubrics
-description: Evaluate and gate software engineering deliverables across the 4 SDLC stages (Requirement, Implementation, Verification, Operation) using binary Pass/Fail rubrics with explicit boundaries, risk-tiered blocking sets, non-compensatory hard-fail gates, and numbered slice alignment. Use when gating a deliverable at any SDLC stage.
+description: Use when applying risk-tiered Pass/Fail criteria at the Requirement, Implementation, Verification, or Operation stage.
 ---
 
 # SDLC Stage Rubrics

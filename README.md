@@ -139,6 +139,8 @@ python3 ~/repositories/ai-harness/harness/scripts/harness.py sync
 python3 ~/repositories/ai-harness/harness/scripts/harness.py restore latest
 ```
 
+Host startup instructions embed the working rules, response format, and host override. Read detailed routing and contracts from `roles/` as needed. Keep skill descriptions focused on when to invoke each skill. Its instructions are loaded when invoked.
+
 ### Antigravity hooks and CI gates
 
 For Antigravity, `harness.py sync` registers 6 hook entries backed by 4 subcommands: `hook-sync` (`SessionStart`), `hook-guard` (`PreToolUse`), `hook-budget` (`PreInvocation`, `Stop`), and `hook-telemetry` (`PostToolUse`, `Stop`).

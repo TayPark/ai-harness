@@ -1,6 +1,6 @@
 ---
 name: debate-models
-description: Falsification-driven 2-model unanimous claim review (ACH, up to 3 rounds) over the system default browser or local CLIs. Use when a design decision needs structured adversarial debate.
+description: Use when a claim or design decision needs structured adversarial debate between two models (ACH).
 ---
 
 # Debate Models (Falsification-Driven ACH Protocol)

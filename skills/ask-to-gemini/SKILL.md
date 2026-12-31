@@ -1,6 +1,6 @@
 ---
 name: ask-to-gemini
-description: Submit a user-provided question to Web Gemini (gemini.google.com) through the system default browser using the Neon model at High thinking level and return the full response. Use when querying Web Gemini directly to conserve local CLI/API tokens.
+description: Use when sending a question directly to Web Gemini (Neon High) and returning its full response.
 ---
 
 # Ask to Gemini (Web, Neon High)

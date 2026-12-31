@@ -1,6 +1,6 @@
 ---
 name: anti-slop
-description: Anti-slop writing standard, supplied-document cleanup workflow, and deterministic bilingual (English & Korean) checker. Use when drafting or self-reviewing prose, or when removing observable AI slop from a user-supplied document while preserving facts, voice, and required format.
+description: Use when drafting or removing AI slop from English or Korean prose while preserving facts, voice, and format.
 ---
 
 # Anti-Slop Prose Standard and Cleanup (English & Korean)
