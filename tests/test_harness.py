@@ -1149,6 +1149,50 @@ class HarnessLifecycleTests(unittest.TestCase):
         memory.unlink()
         self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 1)
 
+    def test_writing_md_sync_and_compiled_root_pointers(self) -> None:
+        specs = harness.host_specs(self.home)
+        for spec in specs.values():
+            writing = spec["roles_dir"] / "WRITING.md"
+            writing.parent.mkdir(parents=True)
+            writing.write_text("Local writing guide\n", encoding="utf-8")
+
+        harness.cmd_sync(self.home, skip_hooks=True, quiet=True)
+        source = (REPO_ROOT / "harness" / "core" / "WRITING.md").read_text(encoding="utf-8")
+        guide_lines = {line.strip() for line in source.splitlines()} - {"", "```"}
+        for host, spec in specs.items():
+            with self.subTest(host=host):
+                writing = spec["roles_dir"] / "WRITING.md"
+                self.assertTrue(writing.is_file())
+                self.assertFalse(writing.is_symlink())
+                header, body = writing.read_text(encoding="utf-8").split("\n", 1)
+                self.assertEqual(header, harness.GENERATED_HEADER.rstrip("\n"))
+                self.assertEqual(body.lstrip("\n"), source)
+
+                root = spec["root_instruction"].read_text(encoding="utf-8")
+                self.assertIn(str(writing), root)
+                self.assertNotIn("{{HOST_ROLES_DIR}}", root)
+                root_lines = {line.strip() for line in root.splitlines()}
+                self.assertFalse(
+                    guide_lines & root_lines,
+                    "Compiled root instruction contains WRITING.md content",
+                )
+
+    def test_doctor_requires_writing_md_for_each_host(self) -> None:
+        harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
+        self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+        for host, spec in harness.host_specs(self.home).items():
+            with self.subTest(host=host):
+                writing = spec["roles_dir"] / "WRITING.md"
+                writing.unlink()
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    rc = harness.cmd_doctor(self.home, skip_repo_validate=True)
+                self.assertNotEqual(rc, 0)
+                self.assertIn(str(writing), err.getvalue())
+
+                harness.cmd_sync(self.home, skip_hooks=False, quiet=True)
+                self.assertEqual(harness.cmd_doctor(self.home, skip_repo_validate=True), 0)
+
     def test_backup_and_restore_preserves_preexisting_roles_files(self) -> None:
         # H4: pre-existing regular file in roles/ must be backed up and restored byte-for-byte
         roles_dir = self.home / ".codex" / "roles"
