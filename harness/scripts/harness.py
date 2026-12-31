@@ -766,6 +766,7 @@ def cmd_sync(home: Path, skip_hooks: bool = False, quiet: bool = False) -> dict[
         CORE_DIR / "CONTRACTS.md",
         CORE_DIR / "ROUTING.md",
         CORE_DIR / "TOOLCHAIN.md",
+        CORE_DIR / "WRITING.md",
     ]
     if (CORE_DIR / "MEMORY.md").is_file():
         role_sources.append(CORE_DIR / "MEMORY.md")
@@ -2540,6 +2541,7 @@ def cmd_doctor(home: Path, skip_repo_validate: bool = False, check_runtime: bool
             "CONTRACTS.md",
             "ROUTING.md",
             "TOOLCHAIN.md",
+            "WRITING.md",
         ]
         if (CORE_DIR / "MEMORY.md").is_file():
             expected_roles.append("MEMORY.md")
